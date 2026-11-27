@@ -20,9 +20,16 @@ test('A03/A06/A08 合成 DOM と取得・停止コントローラー', async () 
     window.fixtureSender = sender;
     window.chrome = { runtime: {
       id: sender.id,
+      getManifest: () => ({ version: "0.2.0" }),
       getURL: path => 'chrome-extension://synthetic/' + path,
       onMessage: { addListener: listener => { window.fixtureReceive = listener; } }
     } };
+    window.fixtureNetworkCalls = [];
+    const blocked = () => { window.fixtureNetworkCalls.push(true); throw new Error('network denied'); };
+    window.fetch = blocked;
+    window.XMLHttpRequest = blocked;
+    window.WebSocket = blocked;
+    window.navigator.sendBeacon = blocked;
     window.TextEncoder = TextEncoder;
     window.structuredClone = structuredClone;
     Object.defineProperty(window.crypto, 'randomUUID', { value: randomUUID });

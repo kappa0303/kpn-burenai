@@ -18,7 +18,10 @@
       this.logs = [];
       this.active = false;
       this.issue = null;
-      this.diagnostics = { updates: 0, missingText: 0, oversized: 0, discardedLogs: 0 };
+      this.diagnostics = {
+        updates: 0, revisions: 0, unchanged: 0, missingText: 0, oversized: 0,
+        uncertainBoundary: 0, replayedNode: 0, discardedLogs: 0
+      };
     }
 
     log(code) {
@@ -32,6 +35,9 @@
     start(existing) {
       if (this.active) return;
       this.sessionId = this.id();
+      this.startedAt = this.now();
+      this.startedClock = this.monotonic();
+      this.elapsedMs = 0;
       this.seq = 0;
       this.rows = new Map();
       this.baseline = new Set(existing);
@@ -41,6 +47,7 @@
     }
 
     stop(code = 'stopped') {
+      if (this.active) this.elapsedMs = this.monotonic() - this.startedClock;
       this.active = false;
       this.rows?.clear();
       this.baseline?.clear();
@@ -78,30 +85,33 @@
         }
         const textBytes = encoder.encode(text).length;
         const nameBytes = name ? encoder.encode(name).length : 0;
-        if (!text || textBytes > maxFieldBytes || nameBytes > maxFieldBytes) {
-          if (!row.unavailable) {
-            const code = text ? 'oversized' : 'missingText';
-            this.diagnostics[code]++;
-            this.log(code);
-          }
-          row.unavailable = true;
-          if (row.entry && row.lastKnownName && name && row.lastKnownName !== name) {
-            this.update(row.entry, 'speaker-change', 'final', 'speaker-change');
-            row.entry = null;
-            row.lastKnownName = null;
-            row.entryBytes = 0;
-          }
-          continue;
-        }
-        row.unavailable = false;
-        let entry = row.entry;
-        if (entry && row.lastKnownName && name && row.lastKnownName !== name) {
-          this.update(entry, 'speaker-change', 'final', 'speaker-change');
-          entry = null;
+        const speakerChanged = row.entry && row.lastKnownName && name && row.lastKnownName !== name;
+        if (speakerChanged) {
+          row.previousBody = row.entry.text;
+          this.update(row.entry, 'speaker-change', 'final', 'speaker-change');
+          row.entry = null;
           row.lastKnownName = null;
           row.entryBytes = 0;
         }
-        if (entry?.text === text && entry.speakerDisplayName === name) continue;
+        if (!text || textBytes > maxFieldBytes || nameBytes > maxFieldBytes) {
+          const code = text ? 'oversized' : 'missingText';
+          if (row.unavailable !== code) this.note(code);
+          row.unavailable = code;
+          continue;
+        }
+        if (text === row.previousBody) {
+          if (row.unavailable !== 'uncertainBoundary') this.note('uncertainBoundary');
+          row.unavailable = 'uncertainBoundary';
+          continue;
+        }
+        row.previousBody = undefined;
+        let entry = row.entry;
+        if (row.unavailable && entry) this.note('uncertainBoundary');
+        row.unavailable = false;
+        if (entry?.text === text && entry.speakerDisplayName === name) {
+          this.diagnostics.unchanged++;
+          continue;
+        }
         const entryBytes = textBytes + nameBytes;
         const retainedBytes = this.retainedBytes - (row.entryBytes ?? 0) + entryBytes;
         if (retainedBytes > maxRetainedBytes) {
@@ -123,6 +133,7 @@
         this.retainedBytes = retainedBytes;
         row.entryBytes = entryBytes;
         if (name) row.lastKnownName = name;
+        if (entry.revision) this.diagnostics.revisions++;
         entry.text = text;
         entry.speakerDisplayName = name;
         entry.attribution = name ? 'displayed' : 'unknown';
@@ -140,11 +151,28 @@
       }
     }
 
-    snapshot(all = false) {
+    note(code) {
+      this.diagnostics[code]++;
+      this.log(code);
+    }
+
+    report() {
       return {
-        version: 1, meetingId: this.meetingId, active: this.active, issue: this.issue,
-        count: this.entries.length, entries: all ? this.entries : this.entries.slice(-20),
-        logs: all ? this.logs : this.logs.slice(-12), diagnostics: this.diagnostics
+        version: 1, active: this.active, issue: this.issue, count: this.entries.length,
+        startedAt: this.startedAt ?? null,
+        elapsedMs: Math.round(this.active ? this.monotonic() - this.startedClock : this.elapsedMs ?? 0),
+        retainedBytes: this.retainedBytes,
+        unknown: this.entries.filter(({ attribution }) => attribution === 'unknown').length,
+        diagnostics: { ...this.diagnostics },
+        logs: this.logs.map(({ code, at, seq }) => ({ code, at, seq }))
+      };
+    }
+
+    snapshot(all = false) {
+      const { logs, ...report } = this.report();
+      return {
+        ...report, meetingId: this.meetingId,
+        entries: all ? this.entries : this.entries.slice(-20), logs: all ? logs : logs.slice(-12)
       };
     }
   }

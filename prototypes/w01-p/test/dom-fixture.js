@@ -20,14 +20,25 @@
   };
   const call = (command, fields = {}, sender = fixtureSender) => {
     let result;
-    fixtureReceive({ command, ...fields }, sender, data => { result = structuredClone(data); });
+    const target = command === 'start' ? { expectedAddress: location.href } : {};
+    fixtureReceive({ command, ...target, ...fields }, sender, data => { result = structuredClone(data); });
     return result;
   };
 
   try {
     const old = addRow('開始前');
-    assert(call('start').active === false, 'consent required');
+    assert(call('start') === undefined, 'consent required');
     assert(call('start', { consent: true }, { id: 'other' }) === undefined, 'sender gate');
+    assert(call('start', { consent: true }, { ...fixtureSender, tab: { id: 1 } }) === undefined, 'content sender rejected');
+    assert(call('start', { consent: true, extra: 'value' }) === undefined, 'extra fields rejected');
+    assert(call('start', { consent: 'true' }) === undefined, 'nonboolean consent rejected');
+    assert(call('start', { consent: true, expectedAddress: 'https://meet.google.com/old-meet-ing' }) === undefined,
+      'navigation race rejected');
+    for (const input of [null, [], 'stop', {}, { command: 'stop', extra: 1 }]) {
+      let replied = false;
+      fixtureReceive(input, fixtureSender, () => { replied = true; });
+      assert(!replied, 'malformed command rejected');
+    }
     assert(call('start', { consent: true }).active, 'explicit start');
     old.textContent = '開始前の更新';
     const live = addRow('明日の');
@@ -43,7 +54,9 @@
     await nextTask();
     assert(call('status').entries[0].attribution === 'unknown', 'missing speaker');
     assert(call('export') === null, 'export while active rejected');
+    live.textContent = '停止と競合';
     assert(!call('stop').active, 'explicit stop');
+    assert(call('export').entries[0].text !== '停止と競合', 'queued observer dropped at stop');
     const stopped = call('export');
     const during = addRow('停止中');
     await nextTask();
@@ -54,14 +67,32 @@
     await nextTask();
     assert(call('status').count === 2, 'resume ignores existing rows');
     assert(call('status').entries[1].speakerDisplayName === '話者B', 'correct speaker');
+    assert(!call('stop').active, 'second stop');
+    during.textContent = '同じタスクで再開';
+    assert(call('start', { consent: true }).active, 'same-task restart');
+    during.textContent = '再開前の行の追加更新';
+    await nextTask();
+    assert(call('status').count === 2, 'prior generation and pre-resume nodes excluded');
+    const newLine = addRow('合成台本の秘密', '架空名Z');
+    await nextTask();
+    const diagnostic = call('diagnostics');
+    const diagnosticText = JSON.stringify(diagnostic);
+    for (const sensitive of ['合成台本の秘密', '架空名Z', location.href, 'meetingId', 'sessionId', 'entries']) {
+      assert(!diagnosticText.includes(sensitive), 'diagnostic excludes content and identifiers');
+    }
+    newLine.parentElement.remove();
+    root.append(newLine.parentElement);
+    await nextTask();
+    assert(call('status').count === 3 && call('status').diagnostics.replayedNode === 1,
+      'remove/reinsert in one batch does not replay');
     const unrelated = document.createElement('p');
     unrelated.textContent = '合成チャットの秘密';
     document.body.append(unrelated);
     await nextTask();
-    assert(call('status').count === 2, 'unrelated DOM ignored');
+    assert(call('status').count === 3, 'unrelated DOM ignored');
     const duplicate = root.cloneNode();
     document.body.append(duplicate);
-    await new Promise(resolve => setTimeout(resolve, 300));
+    await new Promise(resolve => setTimeout(resolve, 550));
     assert(call('status').issue === 'ambiguous-region', 'ambiguous region stops');
     duplicate.remove();
     call('start', { consent: true });
@@ -82,9 +113,10 @@
     document.body.append(freshRegion);
     assert(call('start', { consent: true }).active, 'recovery requires explicit start');
     history.pushState(null, '', '/xyz-abcd-efg');
-    await new Promise(resolve => setTimeout(resolve, 300));
+    await new Promise(resolve => setTimeout(resolve, 550));
     assert(call('status').issue === 'page-changed', 'meeting URL change stops');
     assert(!call('start', { consent: true }).active, 'cannot reuse capture in a different meeting');
+    assert(fixtureNetworkCalls.length === 0, 'capture did not attempt external requests');
     document.body.dataset.result = 'PASS';
   } catch (error) {
     document.body.dataset.result = 'FAIL';

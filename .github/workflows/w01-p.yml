@@ -18,3 +18,10 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
       - run: npm test
+      - run: ./scripts/package-extension.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: w01-p-extension
+          path: prototypes/w01-p/dist/w01-p-extension.zip
+          if-no-files-found: error
+          retention-days: 14
