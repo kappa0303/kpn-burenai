@@ -26,6 +26,7 @@ test('R10/R16 ポップアップの同意、最小権限、停止後のローカ
       entries: [{ text: '<img src="https://example.invalid">', capturedAt: '2026-11-27T00:00:00.000Z' }]
     };
     window.chrome = {
+      runtime: { getManifest: () => ({ version: "0.3.0" }) },
       tabs: {
         query: async () => [{ id: 123, url: 'https://meet.google.com/abc-defg-hij' }],
         sendMessage: async (tabId, message, options) => {
@@ -94,6 +95,76 @@ test('R10/R16 ポップアップの同意、最小権限、停止後のローカ
     assert.equal(get('status').textContent, '取得状態を確認できません');
     assert.equal(get('start').disabled, true);
     assert.equal(get('stop').disabled, false);
+  } finally {
+    window.close();
+  }
+});
+
+test('P3 開始失敗後の構造保存、同じ失敗の再描画、新規失敗と明示再試行', async () => {
+  const [html, script] = await Promise.all([load('popup.html'), load('popup.js')]);
+  const { window } = new JSDOM(html, { runScripts: 'outside-only' });
+  try {
+    let poll;
+    let starts = 0;
+    let filename;
+    let blob;
+    const model = { active: false, count: 0, failureSerial: 0 };
+    const structure = { extensionVersion: '0.3.0', candidateCount: 1 };
+    window.setInterval = fn => { poll = fn; return 1; };
+    window.chrome = {
+      runtime: { getManifest: () => ({ version: '0.3.0' }) },
+      scripting: { executeScript: async () => [{ documentId: 'doc' }] },
+      tabs: {
+        query: async () => [{ id: 123, url: 'https://meet.google.com/abc-defg-hij' }],
+        sendMessage: async (_tab, message, options) => {
+          if (message.command === 'start') {
+            starts++;
+            assert.equal(message.consent, true);
+            Object.assign(model, {
+              issue: 'unknown-layout', layoutDetail: 'multiple-bodies-in-row', failureSerial: starts
+            });
+          }
+          if (message.command === 'structure') {
+            assert.equal(options.documentId, 'doc');
+            return structure;
+          }
+          return { ...model };
+        }
+      }
+    };
+    window.Blob = Blob;
+    window.URL.createObjectURL = data => { blob = data; return 'blob:synthetic'; };
+    window.URL.revokeObjectURL = () => {};
+    window.HTMLAnchorElement.prototype.click = function () { filename = this.download; };
+    window.eval(script);
+    await setImmediate();
+    const get = id => window.document.getElementById(id);
+    assert.equal(get('version').textContent, 'v0.3.0');
+    get('consent').click();
+    get('start').click();
+    await setImmediate();
+    assert.equal(starts, 1);
+    assert.match(get('notice').textContent, /本文候補が複数.*字幕は取得できていません/);
+    assert.equal(get('consent').checked, false);
+    get('structure').click();
+    await setImmediate();
+    assert.equal(filename, 'w01-p-dom-structure.json');
+    assert.deepEqual(JSON.parse(await blob.text()), structure);
+    get('consent').click();
+    await poll();
+    await poll();
+    assert.equal(get('consent').checked, true);
+    assert.equal(starts, 1);
+    get('start').click();
+    await setImmediate();
+    assert.equal(starts, 2);
+    assert.equal(get('consent').checked, false);
+    get('consent').click();
+    model.failureSerial++;
+    await poll();
+    assert.equal(get('consent').checked, false);
+    assert.equal(get('start').disabled, true);
+    assert.equal(starts, 2);
   } finally {
     window.close();
   }

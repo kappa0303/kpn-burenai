@@ -20,7 +20,7 @@ test('A03/A06/A08 合成 DOM と取得・停止コントローラー', async () 
     window.fixtureSender = sender;
     window.chrome = { runtime: {
       id: sender.id,
-      getManifest: () => ({ version: "0.2.0" }),
+      getManifest: () => ({ version: "0.3.0" }),
       getURL: path => 'chrome-extension://synthetic/' + path,
       onMessage: { addListener: listener => { window.fixtureReceive = listener; } }
     } };
