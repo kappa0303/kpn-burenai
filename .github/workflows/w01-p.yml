@@ -1,0 +1,20 @@
+name: W01-P synthetic tests
+on:
+  pull_request:
+  push:
+    branches: ['main', 'prototype/w01-p-meet-captions']
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: prototypes/w01-p
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: npm test
