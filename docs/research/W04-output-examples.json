@@ -1,0 +1,307 @@
+[
+  {
+    "function": "timeline",
+    "status": "ok",
+    "items": [
+      {
+        "action": "create",
+        "targetIds": [],
+        "title": "稽古の日程",
+        "summary": "候補は土曜。会場の空き状況を確認する。",
+        "currentCandidate": true,
+        "uncertain": true,
+        "evidence": [
+          "e1",
+          "e2"
+        ]
+      }
+    ],
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  },
+  {
+    "function": "agenda",
+    "status": "ok",
+    "items": [
+      {
+        "action": "propose",
+        "targetId": null,
+        "title": "稽古の日程",
+        "proposedState": "discussing",
+        "evidence": [
+          "e1"
+        ]
+      }
+    ],
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  },
+  {
+    "function": "timeline_agenda",
+    "status": "ok",
+    "items": {
+      "timeline": [
+        {
+          "action": "create",
+          "targetIds": [],
+          "title": "稽古の日程",
+          "summary": "候補は土曜。会場の空き状況を確認する。",
+          "currentCandidate": true,
+          "uncertain": true,
+          "evidence": [
+            "e1",
+            "e2"
+          ]
+        }
+      ],
+      "agenda": [
+        {
+          "action": "propose",
+          "targetId": null,
+          "title": "稽古の日程",
+          "proposedState": "discussing",
+          "evidence": [
+            "e1"
+          ]
+        }
+      ]
+    },
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  },
+  {
+    "function": "recap",
+    "status": "ok",
+    "items": [
+      {
+        "kind": "fact",
+        "text": "稽古日程の候補に土曜が挙がった。",
+        "evidence": [
+          "e1"
+        ]
+      }
+    ],
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  },
+  {
+    "function": "gaps",
+    "status": "ok",
+    "items": [
+      {
+        "kind": "question",
+        "text": "会場の予約条件は確認できていますか？",
+        "evidence": [
+          "e2"
+        ]
+      }
+    ],
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  },
+  {
+    "function": "unresolved",
+    "status": "ok",
+    "items": [
+      {
+        "kind": "fact",
+        "text": "会場の空き状況は確認待ち。",
+        "evidence": [
+          "e2"
+        ]
+      }
+    ],
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  },
+  {
+    "function": "perspectives",
+    "status": "ok",
+    "items": [
+      {
+        "kind": "suggestion",
+        "text": "初参加者が到着しやすい時間帯も検討できます。",
+        "evidence": []
+      }
+    ],
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  },
+  {
+    "function": "ideas",
+    "status": "ok",
+    "items": [
+      {
+        "kind": "suggestion",
+        "text": "会場に候補時間を二つ問い合わせる案があります。",
+        "evidence": [
+          "e2"
+        ]
+      }
+    ],
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  },
+  {
+    "function": "next",
+    "status": "ok",
+    "items": [
+      {
+        "kind": "suggestion",
+        "text": "会場の空き時間を先に確認する案です。",
+        "evidence": [
+          "e2"
+        ]
+      }
+    ],
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  },
+  {
+    "function": "conflicts",
+    "status": "ok",
+    "items": [
+      {
+        "text": "発言は10時、資料は11時開始。対象日を照合してください。",
+        "relation": "conflict",
+        "evidence": [
+          "e4",
+          "d1"
+        ]
+      }
+    ],
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  },
+  {
+    "function": "decisions",
+    "status": "ok",
+    "items": [
+      {
+        "text": "受付開始は10時にする。",
+        "status": "candidate",
+        "evidence": [
+          "e4",
+          "e5"
+        ]
+      }
+    ],
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  },
+  {
+    "function": "tasks",
+    "status": "ok",
+    "items": [
+      {
+        "text": "会場の空きを問い合わせる。",
+        "status": "accepted",
+        "owner": "話者B",
+        "due": null,
+        "evidence": [
+          "e3"
+        ],
+        "ownerEvidence": [
+          "e3"
+        ],
+        "dueEvidence": []
+      }
+    ],
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  },
+  {
+    "function": "close_check",
+    "status": "ok",
+    "items": [
+      {
+        "kind": "question",
+        "text": "会場への問い合わせ期限を確認してください。",
+        "evidence": [
+          "e3"
+        ]
+      }
+    ],
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  },
+  {
+    "function": "private_chat",
+    "status": "ok",
+    "items": [
+      {
+        "kind": "fact",
+        "text": "土曜は候補です。現時点で確定した日程を確認できません。",
+        "evidence": [
+          "e1",
+          "e2"
+        ]
+      }
+    ],
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  },
+  {
+    "function": "shared_chat",
+    "status": "insufficient",
+    "items": [],
+    "coverage": "受理済みの根拠から判定",
+    "question": "どの稽古の日程についてですか？"
+  },
+  {
+    "function": "document_ocr",
+    "status": "ok",
+    "items": [
+      {
+        "text": "受付開始 11:00",
+        "locator": "1ページ 画像中央",
+        "legibility": "clear",
+        "evidence": [
+          "d1"
+        ]
+      }
+    ],
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  },
+  {
+    "function": "document_conflicts",
+    "status": "ok",
+    "items": [
+      {
+        "text": "資料Aは11時、資料Bは10時。対象日は共に土曜。",
+        "relation": "conflict",
+        "evidence": [
+          "d1",
+          "d2"
+        ]
+      }
+    ],
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  },
+  {
+    "function": "minutes",
+    "status": "ok",
+    "items": [
+      {
+        "section": "task",
+        "text": "会場の空きを問い合わせる。",
+        "status": "fact",
+        "evidence": [
+          "e3"
+        ],
+        "reason": null,
+        "reasonEvidence": [],
+        "owner": "話者B",
+        "ownerEvidence": [
+          "e3"
+        ],
+        "due": null,
+        "dueEvidence": []
+      }
+    ],
+    "coverage": "受理済みの根拠から判定",
+    "question": null
+  }
+]
