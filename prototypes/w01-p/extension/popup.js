@@ -31,6 +31,13 @@ const issues = {
 
 const blockedIssues = new Set(['page-changed', 'capacity', 'extension-changed']);
 const layoutDetails = {
+  'layout-changed': '取得中に字幕の検出方式が変わりました。',
+  'competing-layouts': '旧方式と新方式の字幕候補が混在しています。',
+  'structural-inner-region': '字幕内の表示領域を一意に判定できません。',
+  'structural-speaker-path': '話者候補の周囲が想定した発言行の構造ではありません。',
+  'structural-body-ambiguous': '話者情報の隣に本文候補を一つだけ特定できません。',
+  'structural-unsafe-candidate': '話者または本文候補に対象外の構造があります。',
+  'structural-unclassified-content': '発言行として判定できない表示内容があります。',
   'no-region': '領域候補が0件です。',
   'multiple-regions': '領域候補が複数あります。',
   'hidden-region': '領域候補が非表示です。',
