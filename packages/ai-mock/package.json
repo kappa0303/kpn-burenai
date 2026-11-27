@@ -1,0 +1,9 @@
+{
+  "name": "@kpn/ai-mock",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@kpn/contracts": "*"
+  }
+}

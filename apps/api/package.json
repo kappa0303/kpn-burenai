@@ -1,0 +1,10 @@
+{
+  "name": "@kpn/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/server.ts",
+    "build": "esbuild src/server.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/server.mjs",
+    "start": "node dist/server.mjs"
+  }
+}
