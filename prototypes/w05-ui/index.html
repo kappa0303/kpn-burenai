@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>会議支援 W05 合成モック</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#172b39;font:16px/1.6 system-ui,sans-serif}header{background:#183b4c;color:white;padding:12px 18px}header strong{font-size:20px}small{font-size:14px}main{max-width:1200px;margin:auto;padding:16px 16px 90px}button,input,textarea,select{font:inherit}button{min-height:44px;padding:8px 13px;border:1px solid #80939e;border-radius:6px;background:white;color:#173b4c;cursor:pointer}button.primary{background:#17576b;color:white;border-color:#17576b}button:disabled{opacity:.55;cursor:not-allowed}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #b45d00;outline-offset:2px}input,textarea,select{width:100%;padding:10px;border:1px solid #80939e;border-radius:5px;background:white;color:#172b39}textarea{min-height:90px}label{display:block;margin:8px 0}input[type=checkbox]{width:22px;height:22px;vertical-align:middle}h1{font-size:23px;line-height:1.35;margin:10px 0}h2{font-size:19px;margin:10px 0}p{margin:8px 0}.panel{background:white;padding:16px;border:1px solid #d4dce0;border-radius:8px;margin-bottom:12px}.status{background:#e3edf1;padding:10px;border-left:4px solid #17576b;margin-bottom:12px}.warn{background:#fff3dc;border-left-color:#a65d00}.row{display:flex;gap:8px;flex-wrap:wrap}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.line{border-bottom:1px solid #d4dce0;padding:12px 0}.muted{color:#4d606b}.private{border-left:5px solid #51458a}.public{border-left:5px solid #17656b}nav{position:fixed;bottom:0;left:0;right:0;background:white;display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid #aab8c0;padding:6px 6px max(6px,env(safe-area-inset-bottom));z-index:2}nav button{border:0;border-radius:0}nav button[aria-current=page]{font-weight:bold;background:#e3edf1;border-bottom:3px solid #17576b}summary{cursor:pointer;min-height:44px;padding:8px 0}dialog{width:min(92vw,520px);border:1px solid #80939e;border-radius:8px;padding:20px}dialog::backdrop{background:#0007} [hidden]{display:none!important}@media(min-width:1024px){.layout{display:grid;grid-template-columns: 40% minmax(0,1fr);gap:16px;align-items:start}nav{position:static;max-width:1200px;margin:auto;padding:8px}main{padding-bottom:24px}}@media(max-width:360px){main{padding:10px 8px 84px}.panel{padding:12px}button{padding:8px}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+<header><strong>会議支援（仮）</strong><br><small>W05 設計モック・架空データのみ・通信なし</small></header>
+<nav id="nav" aria-label="会議内メニュー" hidden><button data-go="meeting">会議</button><button data-go="support">支援</button><button data-go="private">個人</button><button data-go="shared">共有</button></nav>
+<main><div class="row"><button data-go="create">主催者デモ</button><button data-go="join">参加者デモ</button><button data-go="admin">管理者デモ</button><button id="reset">リセット</button></div><p class="muted"><small>役割切替は画面閲覧用です。認証・認可の実装ではありません。</small></p><div id="status" class="status" role="status" aria-live="polite"></div><div class="layout"><aside id="context" hidden class="panel"><small>現在の話題・AI要約（架空）</small><h2 id="topic">会場の選定</h2><p id="summary">白ホールは50席。空き状況は未確認。</p><small id="version">更新 14:02・版1</small><div class="row"><button data-go="timeline">タイムライン</button><button data-go="agenda">議題</button></div></aside><section id="screen" class="panel" aria-labelledby="heading"></section></div></main>
+<dialog id="confirm"><h2 id="dialogTitle">確認</h2><div id="dialogBody"></div><div class="row"><button id="cancel">取消</button><button class="primary" id="accept">確定</button></div></dialog>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), screen=$('screen'), nav=$('nav'), context=$('context'), dlg=$('confirm');
+const features=['ここまでの整理','抜け漏れ確認','未解決事項','次に話すこと','別の視点','アイデア・提案','矛盾確認','決定事項の確認','宿題・タスクの確認','会議終了前チェック'];
+let state='準備',consent=false,paired=false,approved=false,role='host',page='create',ai=true,online=true,version=1,topic=0,privateAnswer='',privateQuestion='',shared=[],agenda=['未着手','議論中','未着手'],confirmed=false,saveDeadline=0,action=null;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const go=(p)=>{page=p;render();$('heading')?.focus();};
+const ready=()=>state==='会議中'&&ai&&online&&consent;
+const btn=(label,id,cls='')=>'<button id="'+id+'" class="'+cls+'">'+label+'</button>';
+const head=t=>'<h1 id="heading" tabindex="-1">'+t+'</h1>';
+const evidence='<details><summary>発言根拠（合成）</summary><p>14:01 観測・会場担当「白ホールは50席」・版1</p><small>発声時刻ではありません。</small></details>';
+function modal(title,body,fn){$('dialogTitle').textContent=title;$('dialogBody').innerHTML=body;action=fn;dlg.showModal();}
+$('cancel').onclick=()=>dlg.close();$('accept').onclick=()=>{const f=action;dlg.close();if(f)f();};dlg.addEventListener('close',()=>{action=null;});
+function render(){
+ const inRoom=['meeting','timeline','support','private','shared','agenda','host'].includes(page);
+ nav.hidden=!inRoom;context.hidden=!inRoom;
+ $('status').textContent=page==='admin'?'管理画面（合成集計）':state+' ／ '+(online?'接続デモ':'オフライン')+' ／ '+(state==='会議中'&&consent&&paired&&online?'字幕取得中（模擬）':'字幕停止')+' ／ '+(ai?'AI利用可能（模擬）':'AI利用上限・既存閲覧可');
+ $('status').className='status'+(!online||!ai||state==='一時停止'?' warn':'');
+ $('topic').textContent=topic?'参加費の検討':'会場の選定';$('summary').textContent=topic?'無料案と500円案。結論は保留。':'白ホールは50席。空き状況は未確認。';$('version').textContent='合成更新・版'+version;
+ nav.querySelectorAll('button').forEach(b=>b.setAttribute('aria-current',b.dataset.go===page?'page':'false'));
+ let h='';
+ if(page==='create'){role='host';h=head('会議を作る')+'<p>主催者ログイン済みの画面例（実認証なし）</p><label>会議名<input value="交流会の準備"></label><label>議題（任意）<textarea>会場・参加費・広報</textarea></label>'+btn('会議を作成','create','primary');}
+ if(page==='invite'){h=head('参加者を招待')+'<p>架空の招待ロケーター：DEMO-ROOM</p><p>参加コード：DEMO-12345（別送）</p><p>実装時はURLのみのQR、URLとコード別々のコピー・共有。</p>'+btn('主催者操作へ','hostGo','primary')+' '+btn('参加画面を見る','joinGo');}
+ if(page==='join'){role='guest';h=head('会議に参加')+'<label>表示名<input value="広報担当（架空）"></label><label>参加コード<input value="DEMO-12345"></label><p>字幕を取得し、AIで会議を補助します。共有データは最大7日。個人チャットは本人のみ表示、終了時に保存を選択します。実サービス条件は未確定です。</p><label><input id="agree" type="checkbox">説明を読み、同意する（模擬）</label>'+btn('参加を申し込む','join','primary');}
+ if(page==='waiting'){h=head('承認待ち')+'<p>主催者が本人確認するまで会議内容は表示しません。</p>'+btn('承認された状態を模擬','approve');}
+ if(page==='host'){h=head('主催者操作')+'<p>参加者3人（合成）</p><label><input id="approval" type="checkbox" '+(approved?'checked':'')+'>本人確認・入室承認済み</label><label><input id="consent" type="checkbox" '+(consent?'checked':'')+'>全員の同意を確認済み</label><label><input id="pair" type="checkbox" '+(paired?'checked':'')+'>取得担当者の接続確認済み</label><p>拡張表示例：'+(state==='会議中'&&consent?'今回の取得：同意確認済み／取得中':'次回開始時に同意を再確認')+'</p><div class="row">'+btn('開始・再開','start','primary')+btn('一時停止','pause')+btn('同意撤回を模擬','revoke')+btn('会議終了','end')+'</div><h2>異常デモ</h2><div class="row">'+btn('接続断／復帰','offline')+btn('AI制限／解除','budget')+'</div>';}
+ if(page==='meeting'){h=head('交流会の準備')+'<p>現在の論点を確認し、必要なときだけ支援を使います。</p><div class="grid">'+btn('ここまでの整理','quick')+btn('抜け漏れ確認','quick2')+'</div><h2>重要事項</h2><p>確認待ち：白ホールの空き状況</p><p>未解決：参加費</p><p>資料機能は後続予定</p>'+(role==='host'?btn('主催者操作','hostGo'):'');}
+ if(page==='timeline'){h=head('タイムライン')+'<div class="line"><strong>現在：'+(topic?'参加費':'会場')+'</strong> <small>AI要約・版'+version+'</small><p>結論は確認待ち</p>'+evidence+'</div><div class="line"><strong>過去：会場の候補</strong><p>青ホール30席・白ホール50席</p></div><div class="row">'+btn('同じ話題を更新','update')+btn('新話題／過去に復帰','newtopic')+'</div><p class="muted">操作は合成更新。実装では新着で閲覧位置を動かさない。</p>';}
+ if(page==='support'){h=head('会議支援')+'<p>結果はまず本人だけに表示します。</p><div class="grid">'+features.slice(0,4).map((f,i)=>'<button data-feature="'+i+'">'+f+'</button>').join('')+'</div><details><summary>その他の支援（6）</summary><div class="grid">'+features.slice(4).map((f,i)=>'<button data-feature="'+(i+4)+'">'+f+'</button>').join('')+'</div></details><div id="answer"></div>';}
+ if(page==='private'){h=head('個人チャット')+'<div class="status private">本人だけに表示・主催者にも非公開</div><small>端末メモリ案：再読み込みで消えます。</small><div id="privateHistory">'+(privateAnswer?'<p>質問：'+esc(privateQuestion)+'</p><p>AI提案（合成）：'+esc(privateAnswer)+'</p>'+evidence+btn('この回答を共有する','sharePreview'):'<p>まだ質問はありません。</p>')+'</div><label>本人だけに質問<textarea id="privateInput"></textarea></label>'+btn('本人だけに質問','privateSend','primary');}
+ if(page==='shared'){h=head('共有チャット')+'<div class="status public">会議の参加者全員に表示</div>'+shared.map(t=>'<div class="line"><small>広報担当（架空）</small><p>'+esc(t)+'</p></div>').join('')+'<label>全員に投稿<textarea id="sharedInput"></textarea></label>'+btn('全員に投稿','sharedSend','primary');}
+ if(page==='agenda'){h=head('アジェンダ')+['会場','参加費','広報'].map((t,i)=>'<div class="line"><strong>'+t+'</strong><label>人による状態確認<select data-agenda="'+i+'">'+['未着手','議論中','検討済み・結論未定','結論確定'].map(s=>'<option '+(s===agenda[i]?'selected':'')+'>'+s+'</option>').join('')+'</select></label></div>').join('')+'<p>AI候補：参加費は保留（自動確定しない）</p>';}
+ if(page==='minutes'){h=head('会議終了・議事録')+'<p>'+ (confirmed?'人が確認済み':'AI下書き（合成）')+'</p><label>議事録<textarea id="minutesText">会場：白ホール案\n参加費：保留\n宿題：空き確認、担当・期限は未確認</textarea></label>'+btn('人が確認','confirmMinutes')+' '+btn('TXT出力','download')+'<p>共有期限：終了から最大7日（実際の期限処理は未実装）</p><h2>本人の個人チャット</h2><p>終了時のみ保存選択。5分は暫定案。</p>'+btn('本人保存','savePrivate')+' '+btn('保存せず破棄','discard');}
+ if(page==='admin'){h=head('運用管理')+'<p>月額見込 420円（合成）／目標500円</p><p>400円警告・450円発行停止候補</p><p>会議別：交流会 15円、AI 12回（合成）</p><label>AIモデル<select><option>承認済みモデル候補</option></select></label><label>利用上限<input value="450" type="number"></label><p>削除確認待ち：0件（架空）</p><p>個人チャット本文・秘密情報の閲覧機能なし。</p>';}
+ screen.innerHTML=h;
+ const on=(id,fn)=>{if($(id))$(id).onclick=fn;};
+ on('create',()=>go('invite'));on('hostGo',()=>{role='host';go('host')});on('joinGo',()=>go('join'));on('join',()=>{$('agree').checked?go('waiting'):alert('同意が必要です')});on('approve',()=>{approved=true;go('meeting')});
+ for(const [id,set] of [['approval',v=>approved=v],['consent',v=>{consent=v;if(!v&&state==='会議中')state='一時停止'}],['pair',v=>{paired=v;if(!v&&state==='会議中')state='一時停止'}]])if($(id))$(id).onchange=e=>{set(e.target.checked);render()};
+ on('start',()=>{if(approved&&consent&&paired&&online&&state!=='終了'){state='会議中';go('meeting')}else alert('承認・同意・接続を確認してください')});
+ on('pause',()=>{if(state==='会議中'){state='一時停止';consent=false;render()}});on('revoke',()=>{consent=false;state='一時停止';render()});
+ on('offline',()=>{online=!online;if(!online&&state==='会議中'){state='一時停止';consent=false}render()});on('budget',()=>{ai=!ai;render()});
+ on('end',()=>modal('会議を終了しますか？','<p>取得と定期処理を停止します。</p>',()=>{state='終了';saveDeadline=Date.now()+300000;go('minutes')}));
+ on('quick',()=>{go('support');showAnswer(0)});on('quick2',()=>{go('support');showAnswer(1)});
+ on('update',()=>{version++;render()});on('newtopic',()=>{topic=1-topic;version++;render()});
+ screen.querySelectorAll('[data-feature]').forEach(b=>b.onclick=()=>showAnswer(Number(b.dataset.feature)));
+ on('privateSend',()=>{if(!ready())return alert('AIを利用できません');const q=$('privateInput').value.trim();if(!q)return;privateQuestion=q;privateAnswer='会場の空き状況と参加費の条件を確認する案です。';render()});
+ on('sharePreview',()=>{if(!online||state!=='会議中')return alert('共有できません');modal('会議の全員に共有','<label>共有する内容だけを編集<textarea id="preview">'+esc(privateAnswer)+'</textarea></label><p>他の質問・回答は共有しません。</p>',()=>{const t=$('preview').value.trim();if(t&&online&&state==='会議中'){shared.push(t);go('shared')}})});
+ on('sharedSend',()=>{if(!online||state!=='会議中')return alert('投稿できません');const t=$('sharedInput').value.trim();if(t)modal('全員に投稿しますか？','<p>'+esc(t)+'</p>',()=>{if(online&&state==='会議中'){shared.push(t);render()}})});
+ screen.querySelectorAll('[data-agenda]').forEach(s=>s.onchange=()=>{agenda[Number(s.dataset.agenda)]=s.value});
+ on('confirmMinutes',()=>{confirmed=true;const t=$('minutesText').value;render();$('minutesText').value=t});
+ on('download',()=>download($('minutesText').value,'demo-minutes.txt'));
+ on('savePrivate',()=>{if(Date.now()>saveDeadline||!privateAnswer)return alert('保存対象がありません');download(privateQuestion+'\n'+privateAnswer,'demo-private.txt');privateAnswer=privateQuestion='';render()});
+ on('discard',()=>{privateAnswer=privateQuestion='';render()});
+}
+function showAnswer(i){if(!ready()){ $('answer').textContent='AIは現在利用できません。既存の議題・履歴を確認できます。';return;}const answers=['会場候補と参加費が論点です。','会場の空き状況と費用の確認が必要です。','参加費・広報担当が未確定です。','空き状況を確認してから参加費を検討する案です。','参加者のアクセス面も検討する案です。','予約前に仮見積を取る案です。','会場費の訂正があれば最新版を確認してください。','確定済みの結論は人の確認が必要です。','空き確認の担当と期限を確認してください。','参加費と広報担当が未確定です。'];$('answer').innerHTML='<div class="line"><strong>'+features[i]+'・AI案（合成）</strong><p>'+answers[i]+'</p>'+evidence+'<button id="follow">個人チャットで追加質問</button></div>';$('follow').onclick=()=>go('private');}
+function download(t,name){const u=URL.createObjectURL(new Blob([t],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(b)go(b.dataset.go)});
+$('reset').onclick=()=>location.reload();render();
+</script></html>
