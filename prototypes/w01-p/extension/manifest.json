@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Meet 字幕取得プロトタイプ W01-P",
+  "version": "0.4.0",
+  "minimum_chrome_version": "120",
+  "description": "同意済みのテスト会議で標準字幕をローカル検証します。",
+  "permissions": ["activeTab", "scripting"],
+  "action": { "default_popup": "popup.html", "default_title": "Meet 字幕検証" },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; object-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'"
+  }
+}
