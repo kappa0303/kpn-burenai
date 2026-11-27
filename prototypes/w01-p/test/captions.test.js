@@ -112,3 +112,36 @@ test('A02/A09 UTF-8のフィールド制限と累計バイト上限', () => {
   assert.equal(processor.snapshot().count, 2048);
   assert.equal(processor.snapshot().issue, 'capacity');
 });
+
+test('P2 同じノードで表示名だけが先に変わる場合は古い本文を割り当てない', () => {
+  const { processor } = fixture();
+  processor.start([]);
+  processor.observe([line(1, '同じです')]);
+  processor.observe([line(1, '同じです', '話者B')]);
+  processor.observe([line(1, '同じです', '話者B')]);
+  const interim = processor.snapshot(true);
+  assert.equal(interim.count, 1);
+  assert.equal(interim.entries[0].speakerDisplayName, '話者A');
+  assert.equal(interim.diagnostics.uncertainBoundary, 1);
+  processor.observe([line(1, '別の内容', '話者B')]);
+  const [old, next] = processor.snapshot(true).entries;
+  assert.equal(old.finalReason, 'speaker-change');
+  assert.notEqual(old.eventId, next.eventId);
+  assert.equal(next.speakerDisplayName, '話者B');
+});
+
+test('P2 同名同文の別ノードを保持し、同じノードの空白後は境界不明と記録する', () => {
+  const { processor, advance } = fixture();
+  processor.start([]);
+  processor.observe([line(1, '反復'), line(2, '反復')]);
+  processor.observe([line(1, ''), line(2, '反復')]);
+  advance(5000);
+  processor.observe([line(1, '反復'), line(2, '反復')]);
+  const report = processor.report();
+  assert.equal(report.count, 2);
+  assert.equal(report.elapsedMs, 5000);
+  assert.equal(report.diagnostics.uncertainBoundary, 1);
+  processor.stop();
+  advance(5000);
+  assert.equal(processor.report().elapsedMs, 5000);
+});

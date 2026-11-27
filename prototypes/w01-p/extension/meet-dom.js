@@ -4,11 +4,14 @@
   const rowSelector = 'div[jsname="tgaKEf"]';
   const speakerSelector = '.NWpY1d';
   const textSelector = 'div[jsname="YSxPC"]';
+  const hiddenSelector = '[hidden], [aria-hidden="true"], [inert]';
   const error = code => { throw new Error(code); };
 
   function identify(document) {
     const regions = document.querySelectorAll(regionSelector);
     if (regions.length !== 1) error(regions.length ? 'ambiguous-region' : 'missing-region');
+    const style = document.defaultView.getComputedStyle(regions[0]);
+    if (style.display === 'none' || style.visibility === 'hidden' || regions[0].closest(hiddenSelector)) error('missing-region');
     return regions[0];
   }
 
@@ -20,7 +23,7 @@
       error('unknown-layout');
     }
     if (!rows.length && region.textContent.trim()) error('unknown-layout');
-    return rows.map(key => {
+    return rows.filter(key => !key.closest(hiddenSelector)).map(key => {
       const speakers = key.querySelectorAll(speakerSelector);
       const texts = key.querySelectorAll(textSelector);
       if (speakers.length > 1 || texts.length > 1 ||
@@ -29,17 +32,25 @@
       }
       if (!texts.length && Array.from(key.childNodes).some(node =>
         node !== speakers[0] && node.textContent.trim())) error('unknown-layout');
-      return { key, speaker: speakers[0], body: texts[0] };
+      if ([speakers[0], texts[0]].some(node =>
+        node?.querySelector('input, textarea, button, a, script, style, [contenteditable], [hidden], [aria-hidden="true"]'))) {
+        error('unknown-layout');
+      }
+      return {
+        key,
+        speaker: speakers[0]?.closest(hiddenSelector) ? undefined : speakers[0],
+        body: texts[0]?.closest(hiddenSelector) ? undefined : texts[0]
+      };
     });
   }
 
   globalThis.W01MeetDOM = {
     identify,
     keys: region => shape(region).map(row => row.key),
-    read: (region, excluded) => shape(region).map(({ key, speaker, body }) => ({
+    read: (region, isExcluded) => shape(region).map(({ key, speaker, body }) => ({
       key,
-      text: excluded.has(key) ? '' : body?.textContent.trim() ?? '',
-      name: excluded.has(key) ? null : speaker?.textContent.trim() || null
+      text: isExcluded(key) ? '' : body?.textContent.trim() ?? '',
+      name: isExcluded(key) ? null : speaker?.textContent.trim() || null
     }))
   };
 })();
