@@ -67,3 +67,46 @@ test('P3 構造診断の件数・階層・表示状態と厳格な出力制限',
     window.close();
   }
 });
+
+const structuralRow = text => `<div><div><img><div>${speaker}</div></div><div>${text}</div></div>`;
+const inner = children => `<div role="region">${children}</div>`;
+
+for (const [detail, content, mode] of [
+  ['competing-layouts', row(body) + inner(structuralRow('合成字幕')), 'conflicting'],
+  ['structural-inner-region', inner(structuralRow('合成字幕')) + inner(''), 'role-region-siblings'],
+  ['structural-speaker-path', inner(`<div>${speaker}<div>合成字幕</div></div>`), 'role-region-siblings'],
+  ['structural-unsafe-candidate', inner(structuralRow('<button>操作</button>')), 'role-region-siblings'],
+  ['structural-unclassified-content', inner(structuralRow('合成字幕') + '<div>説明やチャット</div>'), 'role-region-siblings'],
+  ['structural-unclassified-content', inner('<div>話者のない行</div>'), 'role-region-siblings']
+]) {
+  test(`P4 曖昧な構造を拒否 ${detail}`, () => {
+    const { window } = new JSDOM(region(content), { runScripts: 'outside-only' });
+    try {
+      window.eval(source);
+      const { identify, read, diagnose } = window.W01MeetDOM;
+      const root = identify(window.document);
+      assert.throws(() => read(root, () => false), error => error.detail === detail);
+      const { validation } = diagnose(window.document);
+      assert.equal(validation.detail, detail);
+      assert.equal(validation.mode, mode);
+      assert.equal(validation.matchedRows, 0);
+      assert.doesNotMatch(JSON.stringify(diagnose(window.document)), /合成字幕|説明やチャット|話者のない行/);
+    } finally {
+      window.close();
+    }
+  });
+}
+
+test('P4 内部 role があっても既知マーカーだけを持つ旧行は旧方式で読む', () => {
+  const { window } = new JSDOM(region(inner(row(speaker + body))), { runScripts: 'outside-only' });
+  try {
+    window.eval(source);
+    const { identify, read, diagnose } = window.W01MeetDOM;
+    const [entry] = read(identify(window.document), () => false);
+    assert.equal(entry.name, 'あなた');
+    assert.equal(entry.text, '合成字幕');
+    assert.equal(diagnose(window.document).validation.mode, 'legacy-markers');
+  } finally {
+    window.close();
+  }
+});

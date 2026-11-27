@@ -32,7 +32,7 @@
     old.append(invalid);
     assert(call('start', { consent: true }).layoutDetail === 'blocked-candidate-descendant', 'failed start detail');
     const failedReport = call('structure');
-    assert(failedReport.extensionVersion === '0.3.0', 'report version');
+    assert(failedReport.extensionVersion === '0.4.0', 'report version');
     assert(failedReport.lastFailure.detail === 'blocked-candidate-descendant', 'failed start report');
     assert(!JSON.stringify(failedReport).includes('DO_NOT_EXPORT_PRIVATE'), 'failed start report is sanitized');
     assert(call('structure', { expectedAddress: 'https://meet.google.com/old-meet-ing' }) === undefined,

@@ -70,7 +70,7 @@
         for (const key of current.visible) {
           if (removed.some(node => node.contains(key))) retired.add(key);
         }
-        const readings = W01MeetDOM.read(region, key => captions.baseline.has(key) || retired.has(key));
+        const readings = W01MeetDOM.read(region, key => captions.baseline.has(key) || retired.has(key), current.mode);
         const visible = new Set(readings.map(({ key }) => key));
         for (const key of current.visible) {
           if (!visible.has(key)) retired.add(key);
@@ -105,14 +105,15 @@
     try {
       const region = W01MeetDOM.identify(document);
       address = location.href;
-      const visible = new Set(W01MeetDOM.keys(region));
+      const { keys, mode } = W01MeetDOM.layout(region);
+      const visible = new Set(keys);
       captions.start(visible);
       layoutDetail = null;
-      const current = { region, visible };
+      const current = { region, visible, mode };
       current.observer = new MutationObserver(records => inspect(current, records));
       current.observer.observe(document, {
         subtree: true, childList: true, characterData: true, attributes: true,
-        attributeFilter: ['class', 'jsname', 'hidden', 'aria-hidden', 'inert', 'style']
+        attributeFilter: ['class', 'jsname', 'hidden', 'aria-hidden', 'inert', 'style', 'role', 'tabindex', 'contenteditable']
       });
       current.timer = setInterval(() => inspect(current), 500);
       capture = current;

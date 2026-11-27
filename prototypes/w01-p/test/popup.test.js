@@ -26,7 +26,7 @@ test('R10/R16 ポップアップの同意、最小権限、停止後のローカ
       entries: [{ text: '<img src="https://example.invalid">', capturedAt: '2026-11-27T00:00:00.000Z' }]
     };
     window.chrome = {
-      runtime: { getManifest: () => ({ version: "0.3.0" }) },
+      runtime: { getManifest: () => ({ version: "0.4.0" }) },
       tabs: {
         query: async () => [{ id: 123, url: 'https://meet.google.com/abc-defg-hij' }],
         sendMessage: async (tabId, message, options) => {
@@ -109,10 +109,10 @@ test('P3 開始失敗後の構造保存、同じ失敗の再描画、新規失�
     let filename;
     let blob;
     const model = { active: false, count: 0, failureSerial: 0 };
-    const structure = { extensionVersion: '0.3.0', candidateCount: 1 };
+    const structure = { extensionVersion: '0.4.0', candidateCount: 1 };
     window.setInterval = fn => { poll = fn; return 1; };
     window.chrome = {
-      runtime: { getManifest: () => ({ version: '0.3.0' }) },
+      runtime: { getManifest: () => ({ version: '0.4.0' }) },
       scripting: { executeScript: async () => [{ documentId: 'doc' }] },
       tabs: {
         query: async () => [{ id: 123, url: 'https://meet.google.com/abc-defg-hij' }],
@@ -139,7 +139,7 @@ test('P3 開始失敗後の構造保存、同じ失敗の再描画、新規失�
     window.eval(script);
     await setImmediate();
     const get = id => window.document.getElementById(id);
-    assert.equal(get('version').textContent, 'v0.3.0');
+    assert.equal(get('version').textContent, 'v0.4.0');
     get('consent').click();
     get('start').click();
     await setImmediate();
