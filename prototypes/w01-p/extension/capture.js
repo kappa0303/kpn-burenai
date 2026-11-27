@@ -8,6 +8,8 @@
   const reported = new WeakSet();
   const knownIssues = new Set(['missing-region', 'ambiguous-region', 'unknown-layout', 'row-limit']);
   let address;
+  let layoutDetail = null;
+  let failureSerial = 0;
   let capture;
 
   function disconnect() {
@@ -18,13 +20,16 @@
     clearInterval(previous.timer);
   }
 
-  function stop(code) {
+  function stop(code, detail = null) {
+    layoutDetail = detail;
+    if (code !== 'stopped') failureSerial++;
     disconnect();
     captions.stop(code);
   }
 
   function handleError(error) {
-    stop(knownIssues.has(error.message) ? error.message : 'capture-error');
+    const known = error instanceof W01MeetDOM.LayoutError && knownIssues.has(error.message);
+    stop(known ? error.message : 'capture-error', known ? error.detail : null);
   }
 
   function validCapture(current) {
@@ -102,6 +107,7 @@
       address = location.href;
       const visible = new Set(W01MeetDOM.keys(region));
       captions.start(visible);
+      layoutDetail = null;
       const current = { region, visible };
       current.observer = new MutationObserver(records => inspect(current, records));
       current.observer.observe(document, {
@@ -128,6 +134,16 @@
       if (message.consent !== true || message.expectedAddress !== location.href ||
           Object.keys(message).length !== 3) return;
       start();
+    } else if (message.command === 'structure') {
+      if (captions.active || Object.keys(message).length !== 2 || message.expectedAddress !== location.href ||
+          (address && address !== location.href) || location.origin !== 'https://meet.google.com' ||
+          !/^\/[a-z]{3}-[a-z]{4}-[a-z]{3}\/?$/.test(location.pathname)) return;
+      respond({
+        version: 1, extensionVersion: chrome.runtime.getManifest().version,
+        lastFailure: { issue: captions.issue, detail: layoutDetail },
+        ...W01MeetDOM.diagnose(document)
+      });
+      return;
     } else {
       if (Object.keys(message).length !== 1) return;
       switch (message.command) {
@@ -146,6 +162,6 @@
           return;
       }
     }
-    respond(captions.snapshot());
+    respond({ ...captions.snapshot(), layoutDetail, failureSerial });
   });
 })();

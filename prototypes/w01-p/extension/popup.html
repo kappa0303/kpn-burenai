@@ -9,13 +9,14 @@
   #entries { max-height: 250px; overflow: auto; overflow-wrap: anywhere; }
   #logs { max-height: 150px; overflow: auto; }
 </style>
-<h1>Meet 字幕検証</h1>
+<h1>Meet 字幕検証 <small id="version"></small></h1>
 <p id="status" role="status">接続を確認中</p>
 <label><input type="checkbox" id="consent"> 参加者全員の同意を確認した</label>
 <div>
   <button id="start" disabled>開始・再開</button>
   <button id="stop" disabled>停止</button>
   <button id="export" disabled>字幕 JSON を保存</button>
+  <button id="structure" disabled>字幕の構造診断 JSON を保存</button>
   <button id="diagnostics" disabled>診断 JSON を保存</button>
 </div>
 <p id="metrics"></p>

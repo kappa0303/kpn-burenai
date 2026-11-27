@@ -3,6 +3,7 @@ const consent = get('consent');
 const start = get('start');
 const stop = get('stop');
 const save = get('export');
+const structureSave = get('structure');
 const diagnosticSave = get('diagnostics');
 let tabId;
 let tabAddress;
@@ -28,9 +29,27 @@ const issues = {
   'capture-error': '字幕取得中にエラーが発生しました。'
 };
 
+const blockedIssues = new Set(['page-changed', 'capacity', 'extension-changed']);
+const layoutDetails = {
+  'no-region': '領域候補が0件です。',
+  'multiple-regions': '領域候補が複数あります。',
+  'hidden-region': '領域候補が非表示です。',
+  'too-many-rows': '行候補が100件を超えました。',
+  'nested-rows': '行候補が別の行候補の中にあります。',
+  'body-outside-row': '行の外に本文候補があります。',
+  'region-content-without-rows': '領域に表示内容がありますが、行候補がありません。',
+  'multiple-speakers-in-row': '同じ行に話者候補が複数あります。',
+  'multiple-bodies-in-row': '同じ行に本文候補が複数あります。',
+  'speaker-body-overlap': '話者候補と本文候補が入れ子になっています。',
+  'row-content-without-body': '行に表示内容がありますが、本文候補がありません。',
+  'blocked-candidate-descendant': '話者または本文候補内に取得対象外の要素があります。'
+};
+
 function controls() {
   start.disabled = busy || connectionLost || !supported || state?.active || !consent.checked ||
-    ['page-changed', 'capacity', 'extension-changed'].includes(state?.issue);
+    blockedIssues.has(state?.issue);
+  consent.disabled = busy || connectionLost || !supported || Boolean(state?.active) || blockedIssues.has(state?.issue);
+  structureSave.disabled = busy || connectionLost || !supported || Boolean(state?.active) || ['page-changed', 'extension-changed'].includes(state?.issue);
   stop.disabled = busy || (!state?.active && !connectionLost);
   save.disabled = busy || connectionLost || state?.active || !state?.count;
   diagnosticSave.disabled = busy || connectionLost || !state;
@@ -45,7 +64,8 @@ function renderList(list, values) {
 }
 
 function render(next) {
-  if ((state?.active && !next?.active) || next?.issue) consent.checked = false;
+  const newFailure = next?.issue && (next.issue !== state?.issue || next.failureSerial !== state?.failureSerial);
+  if ((state?.active && !next?.active) || newFailure) consent.checked = false;
   connectionLost = false;
   state = next;
   get('status').textContent = !supported ? 'Meet 会議のタブで開いてください。' :
@@ -57,6 +77,10 @@ function render(next) {
     (next.startedAt ? ` ｜ 最新の開始 ${new Date(next.startedAt).toLocaleTimeString('ja-JP')} ・ 経過 ${Math.floor(next.elapsedMs / 1000)}秒` : '') : '';
   get('notice').textContent = [
     issues[next?.issue],
+    layoutDetails[next?.layoutDetail],
+    next?.issue && !next.active && !next.count ? '字幕は取得できていません。' : '',
+    next?.issue && !blockedIssues.has(next.issue) ?
+      '字幕が画面に表示された状態で構造診断を保存できます。同意を確認してから再試行できます。' : '',
     details?.missingText ? `本文の欠損を検出 ${details.missingText} 回` : '',
     details?.uncertainBoundary ? `発話境界が不明 ${details.uncertainBoundary}回` : '',
     details?.replayedNode ? `再表示した行を除外 ${details.replayedNode}件` : '',
@@ -100,29 +124,39 @@ async function refresh() {
   }
 }
 
+async function bindDocument() {
+  const [target] = await chrome.scripting.executeScript({
+    target: { tabId }, files: ['captions.js', 'meet-dom.js', 'capture.js']
+  });
+  if (!target?.documentId) throw new Error('target unavailable');
+  documentId = target.documentId;
+}
+
 async function run(command) {
-  if (busy || !supported) return;
+  if (busy || !supported || (command === 'start' && start.disabled)) return;
+  if (command === 'start') consent.checked = false;
   busy = true;
   actionVersion++;
   controls();
   try {
     if (command === 'start') {
-      const [target] = await chrome.scripting.executeScript({
-        target: { tabId }, files: ['captions.js', 'meet-dom.js', 'capture.js']
-      });
-      if (!target?.documentId || !consent.checked) throw new Error('start unavailable');
-      documentId = target.documentId;
+      await bindDocument();
       renderResponse(await send(command, { consent: true, expectedAddress: tabAddress }));
     } else if (command === 'stop') {
       consent.checked = false;
       renderResponse(await send(command));
     } else {
-      const data = await send(command);
+      if (command === 'structure' && !documentId) await bindDocument();
+      const data = command === 'structure' ?
+        await send(command, { expectedAddress: tabAddress }) : await send(command);
       if (!data) throw new Error('export unavailable');
       const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
       const link = document.createElement('a');
       link.href = url;
-      link.download = command === 'diagnostics' ? 'w01-p-diagnostics.json' : 'w01-p-captions.json';
+      const filenames = {
+        structure: 'w01-p-dom-structure.json', diagnostics: 'w01-p-diagnostics.json', export: 'w01-p-captions.json'
+      };
+      link.download = filenames[command];
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
@@ -139,9 +173,11 @@ consent.addEventListener('change', controls);
 start.addEventListener('click', () => run('start'));
 stop.addEventListener('click', () => run('stop'));
 save.addEventListener('click', () => run('export'));
+structureSave.addEventListener('click', () => run('structure'));
 diagnosticSave.addEventListener('click', () => run('diagnostics'));
 
 (async () => {
+  get('version').textContent = `v${chrome.runtime.getManifest().version}`;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   tabId = tab?.id;
   tabAddress = tab?.url;

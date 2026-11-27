@@ -9,3 +9,7 @@
 ## W01-P2
 
 既存 [PR #3](https://github.com/kappa0303/kpn-burenai/pull/3) の作業ブランチに改善を追加。[品質監査](../testing/W01-P2-quality-audit.md)と[段階別ガイド](../testing/W01-P2-meet-guide.md)を使用し、検証用 ZIP を受け取ったら一人での短時間試験から始める。試験結果が揃うまで方式は検証候補。
+
+## W01-P3
+
+初回の Windows Chrome / Meet では、字幕表示は成功し拡張の取得は `unknown-layout` で開始できなかった。0.3.0 では安全停止を保ったまま構造診断と同意の明示再試行を追加した。[初回実機結果と再検証手順](../testing/W01-P3-meet-retest.md)の一人試験で構造 JSON を得てから、現行 DOM への適合を判断する。

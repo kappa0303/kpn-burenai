@@ -20,13 +20,26 @@
   };
   const call = (command, fields = {}, sender = fixtureSender) => {
     let result;
-    const target = command === 'start' ? { expectedAddress: location.href } : {};
+    const target = ['start', 'structure'].includes(command) ? { expectedAddress: location.href } : {};
     fixtureReceive({ command, ...target, ...fields }, sender, data => { result = structuredClone(data); });
     return result;
   };
 
   try {
     const old = addRow('開始前');
+    const invalid = document.createElement('a');
+    invalid.textContent = 'DO_NOT_EXPORT_PRIVATE';
+    old.append(invalid);
+    assert(call('start', { consent: true }).layoutDetail === 'blocked-candidate-descendant', 'failed start detail');
+    const failedReport = call('structure');
+    assert(failedReport.extensionVersion === '0.3.0', 'report version');
+    assert(failedReport.lastFailure.detail === 'blocked-candidate-descendant', 'failed start report');
+    assert(!JSON.stringify(failedReport).includes('DO_NOT_EXPORT_PRIVATE'), 'failed start report is sanitized');
+    assert(call('structure', { expectedAddress: 'https://meet.google.com/old-meet-ing' }) === undefined,
+      'structure command pinned to original address');
+    invalid.remove();
+    assert(call('structure').validation.issue === null, 'diagnosis does not need a running session');
+    assert(call('status').count === 0, 'diagnosis does not collect captions');
     assert(call('start') === undefined, 'consent required');
     assert(call('start', { consent: true }, { id: 'other' }) === undefined, 'sender gate');
     assert(call('start', { consent: true }, { ...fixtureSender, tab: { id: 1 } }) === undefined, 'content sender rejected');
