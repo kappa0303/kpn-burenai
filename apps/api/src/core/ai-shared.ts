@@ -1,15 +1,15 @@
-import { explicitShareInput, id, meetingAgendaInput, meetingEvidence, meetingSharedRequest,
+import { billingMonth, explicitShareInput, id, meetingAgendaInput, meetingEvidence, meetingSharedRequest,
   meetingSupportInput, sharedQuestionInput } from '@kpn/contracts';
 import type { Clock, MeetingSharedProvider, MeetingSharedRequest } from '@kpn/contracts';
 import { meetingSharedMock } from '@kpn/ai-mock';
 import { z } from 'zod';
 import { changedContext, chronological, evidenceKey, evidenceMatches, gaps, referencedContext, searchableContext, selectContext } from './ai-context';
 import type { CaptionLine } from './ai-context';
-import { active, aiTimeout, checkVersion, eligible, readBudget, requestBase, requestKeys,
+import { active, aiTimeout, checkVersion, eligible, requestBase, requestKeys,
   reserveAi, runMock, settleAi } from './ai-gate';
 import { assertAiSize, foldSummary, publicOutput, readAi, stateReferences, validatedState } from './ai-state';
 import type { Job, MeetingAi } from './ai-state';
-import { aiBudgetPolicy, budgetKey } from './lifecycle';
+import { aiBudgetPolicy, budgetKey, budgetRateVersion, budgetSummary, claimMock, reservationKey, verifyMockClaim } from './budget';
 import type { RequestIdentity, Room } from './models';
 import { aiKey, currentRoom, notify, roomKey, roomKeys, schema } from './rooms';
 import { digest, reject, token } from './security';
@@ -31,14 +31,14 @@ function sharedWrite(room: Room, state: MeetingAi) {
 }
 
 export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSharedProvider = meetingSharedMock()) {
-  const keysFor = (roomId: string, actor: RequestIdentity) => [...requestKeys(roomId, actor), aiKey(roomId), budgetKey];
+  const keysFor = (roomId: string, actor: RequestIdentity) => [...requestKeys(roomId, actor), aiKey(roomId)];
 
   function read(roomId: string, actor: RequestIdentity, action: string, raw?: unknown) {
     if (action === 'ai-limits') {
-      return store.transact<object>([...requestKeys(roomId, actor), budgetKey], records => {
+      return store.transact<object>([...requestKeys(roomId, actor), budgetKey], async (records, reads) => {
         const now = clock();
         eligible(records, roomId, actor, now, false);
-        return { value: aiBudgetPolicy(readBudget(records), now) };
+        return { value: aiBudgetPolicy(await budgetSummary(records, reads, billingMonth(() => now))) };
       });
     }
     return store.transact<object>(keysFor(roomId, actor), async (records, reads) => {
@@ -133,7 +133,7 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
     const purpose = support?.function ?? (question ? 'shared-chat' : 'summary');
     const fingerprint = digest(JSON.stringify([mode, support, question]));
     if (!actor && mode !== 'periodic') reject(401, 'unauthenticated');
-    const keys = actor ? keysFor(roomId, actor) : [...roomKeys(roomId), aiKey(roomId), budgetKey];
+    const keys = actor ? keysFor(roomId, actor) : [...roomKeys(roomId), aiKey(roomId)];
     function accessFor(records: ReadonlyMap<string, unknown>, now: number) {
       if (actor) return eligible(records, roomId, actor, now, true);
       const current = currentRoom(records, roomId, now);
@@ -142,7 +142,7 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
     type Dispatch = { input: MeetingSharedRequest; jobId: string; lines: CaptionLine[]; startedAt: number; through: number };
     type Immediate = { skipped: string } | { jobId: string; status: Job['state'] } |
       { status: 'complete'; answer: object; confirmed: object[] };
-    const start = await store.transact<Dispatch | Immediate>(keys, async (records, reads) => {
+    const start = await store.transact<Dispatch | Immediate>([...keys, budgetKey], async (records, reads) => {
       const now = clock();
       const access = accessFor(records, now);
       const { room, ledger, person } = access;
@@ -150,8 +150,6 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
       if (mode === 'periodic' && room.state !== 'active') return { value: { skipped: 'inactive' } };
       active(access, now);
       const state = readAi(records.get(aiKey(roomId)));
-      const budget = readBudget(records);
-      const policy = aiBudgetPolicy(budget, now);
       const window = Math.floor((now - (room.activeSince ?? 0)) / 120_000);
       const requestId = support?.requestId ?? question?.requestId ?? `periodic-${room.generation}-${window}`;
       const jobId = digest(JSON.stringify([roomId, mode === 'periodic' ? mode : person.id, requestId]));
@@ -164,6 +162,7 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         capture.generation === room.generation && capture.lease > now && capture.expires > now)) {
         return { value: { skipped: 'capture-unavailable' } };
       }
+      const policy = aiBudgetPolicy(await budgetSummary(records, reads, billingMonth(() => now)));
       if (mode === 'periodic' && !actor && room.activeSince !== undefined &&
           now - room.activeSince < policy.periodicSeconds * 1000) return { value: { skipped: 'interval' } };
       if (mode === 'periodic' && state.lastPeriodic !== null && now - state.lastPeriodic < policy.periodicSeconds * 1000) {
@@ -212,13 +211,13 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
       }
       const gapList = await gaps(room, reads);
       active(accessFor(records, clock()), clock());
-      const reservationId = token();
+      const reservationId = digest('shared-budget:' + jobId);
       const posted = question ? { id: jobId, version: 1, author: person.member?.name ?? '主催者',
         kind: 'question' as const, text: question.text, answer: null } : null;
       if (posted) state.messages.push(posted);
       const sharedChanges = posted ? sharedWrite(room, state) : {};
       const base = requestBase(roomId, room, Math.min(ledger.expires, now + aiTimeout + 4000),
-        requestId, reservationId, lines, gapList.length > 0);
+        requestId, reservationId, lines, gapList.length > 0, budgetRateVersion(records));
       const input = schema(meetingSharedRequest, question ? { ...base, scope: 'shared', purpose: 'shared-chat', question: question.text, history } :
         { ...base, scope: 'shared', purpose, currentTopic, agendaTitles: state.agenda.map(item => item.title) });
       const job: Job = { id: jobId, actorId: person.id, purpose, fingerprint, state: 'running',
@@ -228,7 +227,8 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
       state.jobs.push(job);
       assertAiSize(state);
       return { value: { input, jobId, lines, startedAt: now, through }, writes: {
-        [aiKey(roomId)]: state, ...sharedChanges, ...reserveAi(budget, now, reservationId, 'support', purpose)
+        [aiKey(roomId)]: state, ...sharedChanges, ...await reserveAi(new Map([...records, ...await reads.get([reservationKey(reservationId)])]), reads, clock(),
+          reservationId, mode === 'periodic' ? 'summary' : mode === 'shared' ? 'shared-chat' : 'support', input.deadline)
       } };
     });
     if (!('input' in start) || !start.input || !start.lines) return start;
@@ -255,19 +255,29 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
       });
     }
 
+    const dispatchKeys = [...keys, budgetKey, reservationKey(input.reservationId)];
     try {
-      await store.transact(keys, records => {
-        verify(records, clock());
+      await store.transact(dispatchKeys, records => {
+        const now = clock();
+        verify(records, now);
+        return { value: null, writes: claimMock(records, input.reservationId, now) };
+      });
+      await store.transact(dispatchKeys, records => {
+        const now = clock();
+        verify(records, now);
+        if (!verifyMockClaim(records, input.reservationId, now)) reject(409, 'conflict');
         return { value: null };
       });
+      if (clock() >= input.deadline) reject(409, 'conflict');
     } catch (error) {
-      await settleAi(store, clock, input.reservationId, 'not-dispatched');
+      await settleAi(store, input.reservationId, 'not-dispatched');
       await finish('cancelled', 'eligibility');
       throw error;
     }
+    const invokedAt = clock();
     const outcome = await runMock(input, lines, signal => provider.generateShared(input, signal));
     try {
-      await settleAi(store, clock, input.reservationId, outcome.usage);
+      await settleAi(store, input.reservationId, outcome.usage, invokedAt);
     } catch (error) {
       await finish('failed', 'settlement');
       throw error;

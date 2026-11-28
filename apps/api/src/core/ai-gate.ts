@@ -1,19 +1,15 @@
-import { billingMonth, meetingAiResult } from '@kpn/contracts';
-import type { Clock, MeetingPrivateRequest, MeetingSharedRequest } from '@kpn/contracts';
+import { billingMonth, meetingAiResult, mockUsageReceipt } from '@kpn/contracts';
+import type { BudgetFeature, MeetingPrivateRequest, MeetingSharedRequest } from '@kpn/contracts';
 import { evidenceKey, evidenceMatches } from './ai-context';
 import type { CaptionLine } from './ai-context';
-import { budgetKey, updateBudget } from './lifecycle';
-import type { Budget } from './lifecycle';
+import { budgetKey, budgetRateVersion, mockMaximum, reservationKey, reserveBudget, settleMock } from './budget';
+import type { MockUsage } from './budget';
 import type { RequestIdentity } from './models';
 import { caller, currentRoom, roomKeys, sessionKey } from './rooms';
-import { Refused, reject } from './security';
-import type { Store } from './store';
+import { reject } from './security';
+import type { Store, TransactionReads } from './store';
 
 export const aiTimeout = 8000;
-export const mockMaximum = 250_000;
-export const readBudget = (records: ReadonlyMap<string, unknown>) =>
-  (records.get(budgetKey) as Budget | undefined) ?? { reservations: [] };
-
 export function eligible(records: ReadonlyMap<string, unknown>, roomId: string,
   actor: RequestIdentity, now: number, mutation: boolean) {
   const { room, ledger } = currentRoom(records, roomId, now);
@@ -32,24 +28,16 @@ export function active(eligibility: ReturnType<typeof eligible>, now: number) {
   return eligibility;
 }
 
-export function reserveAi(budget: Budget, now: number, reservationId: string,
-  purpose: 'support' | 'minutes', feature: string) {
-  try {
-    return updateBudget(budget, billingMonth(() => now), {
-      id: reservationId, maximum: mockMaximum, purpose, rateVersion: `mock-p3-${feature}`
-    }).writes;
-  } catch (error) {
-    if (error instanceof Refused && error.status === 429) reject(429, 'budget');
-    throw error;
-  }
+export async function reserveAi(records: ReadonlyMap<string, unknown>, reads: TransactionReads, now: number,
+  reservationId: string, feature: BudgetFeature, expires: number) {
+  const purpose = feature === 'minutes' ? 'minutes' : 'support';
+  return (await reserveBudget(records, reads, billingMonth(() => now), {
+    id: reservationId, maximum: mockMaximum, purpose, rateVersion: budgetRateVersion(records)
+  }, feature, 'mock', expires)).writes;
 }
 
-export async function settleAi(store: Store, clock: Clock, reservationId: string,
-  result: number | 'unknown' | 'not-dispatched') {
-  await store.transact<object>([budgetKey], records => updateBudget(readBudget(records), billingMonth(clock), null, {
-    id: reservationId, outcome: typeof result === 'number' ? 'known' : result,
-    actual: typeof result === 'number' ? result : null
-  }));
+export async function settleAi(store: Store, reservationId: string, result: MockUsage, invokedAt?: number) {
+  await store.transact([budgetKey, reservationKey(reservationId)], (records, reads) => settleMock(records, reads, reservationId, result, invokedAt));
 }
 
 export function requestKeys(roomId: string, actor: RequestIdentity) {
@@ -81,14 +69,18 @@ export async function runMock(input: MeetingPrivateRequest | MeetingSharedReques
   } finally {
     clearTimeout(timer);
   }
+  const envelope = raw && typeof raw === 'object' && 'usageReceipt' in raw ? mockUsageReceipt.safeParse(raw.usageReceipt) : undefined;
+  const receipt = envelope?.success && envelope.data.reservationId === input.reservationId &&
+    envelope.data.rateVersion === input.rateVersion ? envelope.data : undefined;
   const parsed = meetingAiResult.safeParse(raw);
-  if (!parsed.success) return { usage: 'unknown' as const, result: null, status: 'invalid-output' as const };
+  if (!parsed.success) return { usage: receipt ?? 'unknown' as const, result: null, status: 'invalid-output' as const };
   const output = parsed.data;
-  const usage: number | 'unknown' = output.usage !== null && output.usage <= mockMaximum ? output.usage : 'unknown';
-  if (output.status !== 'ok') return { usage: output.status === 'timeout' ? 'unknown' as const : usage,
-    result: null, status: output.status };
+  const unbound = output.status === 'ok' && (output.requestId !== input.requestId || output.scope !== input.scope);
+  const inconsistent = !!envelope && (!receipt || output.usage !== receipt.input + receipt.output);
+  const usage = receipt ?? (unbound || inconsistent ? 'unknown' as const : output.usage ?? 'unknown');
+  if (output.status !== 'ok') return { usage, result: null, status: output.status };
   const byKey = new Map(lines.map(line => [evidenceKey(line.ref), line]));
-  if (output.scope !== input.scope || output.requestId !== input.requestId ||
+  if (unbound || inconsistent ||
       Buffer.byteLength(JSON.stringify(output)) > input.limits.outputBytes ||
       (output.topic && !['summary', 'timeline', 'agenda'].includes(input.purpose)) ||
       [...output.items.flatMap(item => item.refs), ...(output.topic?.refs ?? [])]
@@ -104,8 +96,8 @@ export async function runMock(input: MeetingPrivateRequest | MeetingSharedReques
 }
 
 export function requestBase(roomId: string, room: ReturnType<typeof eligible>['room'], deadline: number,
-  requestId: string, reservationId: string, lines: CaptionLine[], hasGaps: boolean, inputBytes = 24000) {
-  return { roomId, deadline, requestId, reservationId, generation: room.generation, consentVersion: room.consentVersion,
+  requestId: string, reservationId: string, lines: CaptionLine[], hasGaps: boolean, rateVersion: string, inputBytes = 24000) {
+  return { roomId, deadline, requestId, reservationId, rateVersion, generation: room.generation, consentVersion: room.consentVersion,
     policyVersion: 1 as const, dataVersion: room.cursor, hasGaps,
     limits: { inputBytes, outputBytes: 12000 }, context: lines.map(({ ref, text }) => ({ ref, text })) };
 }

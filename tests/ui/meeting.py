@@ -247,8 +247,27 @@ def main():
         expect(manual.get_by_text("手動で作成した議事録", exact=True)).to_be_visible()
         expect(button(manual, "テキスト出力")).to_be_enabled()
         expect(button(manual, "Markdown出力")).to_be_enabled()
+        operator = browser.new_context(viewport={"width": 390, "height": 844}).new_page()
+        operator.on("pageerror", lambda error: errors.append(type(error).__name__))
+        operator.goto(BASE_URL)
+        operator.get_by_label("合成アカウント").fill("operator@example.invalid")
+        operator.get_by_label("合成パスワード").fill(PASSWORD)
+        with operator.expect_response(lambda response: response.url.endswith("/api/auth/login")) as login:
+            button(operator, "ログイン").click()
+        csrf = login.value.json()["csrf"]
+        for label in ("インフラ費用見積", "月跨ぎ債務（予約・未確定の内数）", "削除・安全停止の原資",
+                      "通常AIの利用可能残額", "機能別の確定費用（合成・移管）"):
+            expect(operator.get_by_text(label, exact=True)).to_be_visible()
+        assert operator.request.post(BASE_URL + "api/admin/budget/reserve",
+            headers={"Origin": BASE_URL.rstrip("/"), "X-CSRF-Token": csrf},
+            data={"id": "ui-budget", "purpose": "support", "rateVersion": "synthetic", "maximum": 390000000}).ok
+        operator.get_by_label("対象予約ID").fill("ui-budget")
+        button(operator, "予約を確認").click()
+        expect(operator.get_by_text("登録済みの合成証跡ID", exact=True)).to_be_visible()
+        expect(operator.get_by_text("通常AI 停止中 ／ 議事録AI 受付可能")).to_be_visible(timeout=15000)
+        expect(operator.get_by_text("端末へ保存する合成質問", exact=True)).to_have_count(0)
         assert not errors, errors
-        print("Phase 4 Chromium: host and guest, synchronization, private scope, expiration, 5 widths, and manual minutes after refusal passed")
+        print("Phase 4 Chromium: host and guest, synchronization, private scope, expiration, 5 widths, manual minutes after refusal, and operator budget passed")
 
 
 if __name__ == "__main__":

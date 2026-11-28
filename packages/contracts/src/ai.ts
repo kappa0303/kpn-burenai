@@ -59,8 +59,13 @@ export const meetingCandidate = z.strictObject({
 }).refine(item => (item.refs.length > 0 || item.kind === 'proposal') &&
   (item.kind === 'agenda') === (item.suggestedAgendaStatus !== null));
 
+export const mockUsageReceipt = z.strictObject({
+  reservationId: id, rateVersion: id, reference: id, input: nonnegative, output: nonnegative
+}).refine(value => Number.isSafeInteger(value.input + value.output));
+export type MockUsageReceipt = z.infer<typeof mockUsageReceipt>;
+
 const meetingInput = {
-  roomId: id, requestId: id, reservationId: id, consentVersion: positive, policyVersion: z.literal(1),
+  roomId: id, requestId: id, reservationId: id, rateVersion: id.optional(), consentVersion: positive, policyVersion: z.literal(1),
   generation: positive, dataVersion: nonnegative, deadline: positive,
   limits: z.strictObject({ inputBytes: positive.max(24000), outputBytes: positive.max(12000) }),
   hasGaps: z.boolean(),
@@ -78,12 +83,12 @@ export const meetingPrivateRequest = z.strictObject({
 export const meetingAiResult = z.discriminatedUnion('status', [
   z.strictObject({
     status: z.literal('ok'), scope: z.enum(['private', 'shared']), requestId: id,
-    usage: nonnegative.nullable(), certainty: z.enum(['limited', 'insufficient']),
+    usage: nonnegative.nullable(), usageReceipt: mockUsageReceipt.optional(), certainty: z.enum(['limited', 'insufficient']),
     topic: z.strictObject({ title: text(240), summary: text(740), refs: evidence.min(1) }).nullable(),
     items: z.array(meetingCandidate).max(12)
   }),
   z.strictObject({
-    status: z.enum(['refused', 'rate-limited', 'timeout', 'revoked']), usage: nonnegative.nullable()
+    status: z.enum(['refused', 'rate-limited', 'timeout', 'revoked']), usage: nonnegative.nullable(), usageReceipt: mockUsageReceipt.optional()
   })
 ]);
 export type MeetingSharedRequest = z.infer<typeof meetingSharedRequest>;
@@ -111,6 +116,6 @@ export type SharedQuestionInput = z.infer<typeof sharedQuestionInput>;
 export type MeetingSupportInput = z.infer<typeof meetingSupportInput>;
 export type ExplicitShareInput = z.infer<typeof explicitShareInput>;
 export type MeetingAgendaInput = z.infer<typeof meetingAgendaInput>;
-export type MeetingAnswer = Omit<Extract<MeetingAiResult, { status: 'ok' }>, 'usage'>;
+export type MeetingAnswer = Omit<Extract<MeetingAiResult, { status: 'ok' }>, 'usage' | 'usageReceipt'>;
 export type PrivateMeetingAnswer = MeetingAnswer & { scope: 'private'; topic: null };
 export type SharedMeetingAnswer = MeetingAnswer & { scope: 'shared' };
