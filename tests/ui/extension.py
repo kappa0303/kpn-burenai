@@ -124,8 +124,9 @@ def main():
             guest.get_by_text("Phase 1 の字幕を確認", exact=False).click()
             expect(guest.get_by_text("訂正します。合成会議の会場は第二会議室です。")).to_be_visible(timeout=22_000)
             button(guest, "支援").click()
-            button(guest, "ここまでの整理").click()
-            expect(guest.get_by_text("AI Mock", exact=False).first).to_be_visible()
+            support = guest.locator(".panel[data-panel='支援']")
+            button(support, "ここまでの整理").click()
+            expect(support.get_by_text("AI Mock", exact=False).first).to_be_visible()
 
             button(guest, "会議").click()
             expect(guest.locator("#timeline article").first).to_be_visible(timeout=95_000)
