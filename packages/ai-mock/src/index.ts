@@ -38,3 +38,5 @@ export function privateMock(scenario: MockScenario = 'normal'): PrivateAiProvide
     }
   };
 }
+
+export { meetingPrivateMock, meetingSharedMock } from './meeting';

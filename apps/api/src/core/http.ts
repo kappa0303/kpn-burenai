@@ -5,6 +5,8 @@ import { id } from '@kpn/contracts';
 import type { Clock } from '@kpn/contracts';
 import { safeLog } from '../http';
 import type { SafeLogger } from '../http';
+import { privateMeetingAi } from './ai-private';
+import { sharedMeetingAi } from './ai-shared';
 import { captionService } from './captions';
 import { lifecycleService } from './lifecycle';
 import type { RequestIdentity } from './models';
@@ -70,6 +72,29 @@ export function coreServer(store: Store, { clock = Date.now, account = emulatorA
   const rooms = roomService(store, clock, account);
   const captions = captionService(store, clock);
   const lifecycle = lifecycleService(store, clock);
+  const privateAi = privateMeetingAi(store, clock);
+  const sharedAi = sharedMeetingAi(store, clock);
+  const scheduled = new Map<string, { actor: RequestIdentity; due: number }>();
+  let ticking = false;
+  const tick = async () => {
+    if (ticking) return;
+    ticking = true;
+    try {
+      for (const [roomId, entry] of scheduled) {
+        if (entry.due > clock()) continue;
+        entry.due = clock() + 120_000;
+        try {
+          const result = await sharedAi.runPeriodic(roomId, entry.actor);
+          if ('skipped' in result && result.skipped === 'inactive') scheduled.delete(roomId);
+        } catch (error) {
+          if (error instanceof Refused && [401, 403, 404, 410].includes(error.status)) scheduled.delete(roomId);
+          else if (!(error instanceof Refused)) log('unexpected-error');
+        }
+      }
+    } finally {
+      ticking = false;
+    }
+  };
   const attempts = new Map<string, { until: number; count: number }>();
 
   async function route(request: IncomingMessage, response: ServerResponse): Promise<object> {
@@ -94,13 +119,16 @@ export function coreServer(store: Store, { clock = Date.now, account = emulatorA
         }
         return rooms.view(room[1]!, identity(request), room[2], asOf[0]);
       }
+      if (room && ['timeline', 'agenda', 'shared', 'ai-job', 'ai-limits'].includes(room[2]!)) {
+        const action = room[2]!;
+        if (url.searchParams.size !== (action === 'ai-job' ? 1 : 0)) reject(400, 'invalid-input');
+        return sharedAi.read(room[1]!, identity(request), action, { id: url.searchParams.get('id') });
+      }
       return reject(404, 'not-found');
     }
     if (request.method !== 'POST' || url.search || path !== target) reject(404, 'not-found');
     if (capture ? request.headers.origin !== undefined || request.headers.cookie !== undefined :
         request.headers.origin !== origin) reject(403, 'forbidden');
-    // A dedicated local route namespace is reserved for Phase 3. It never reads bodies or calls storage.
-    if (room?.[2] === 'private') reject(404, 'not-found');
     const limited = path === '/api/auth/login' ? 'login' : path === '/api/join' ? 'join' : capture ? 'capture' : 'write';
     const now = clock();
     const rateKey = `${request.socket.remoteAddress ?? 'unknown'}:${limited}`;
@@ -108,6 +136,11 @@ export function coreServer(store: Store, { clock = Date.now, account = emulatorA
     const rate = history && history.until > now ? history : { until: now + 60_000, count: 0 };
     if (++rate.count > ({ login: 12, join: 30, capture: 300, write: 240 }[limited])) reject(429, 'limit');
     attempts.set(rateKey, rate);
+    // Private dispatch has its own handler and no shared AI entry point.
+    if (room?.[2] === 'private') {
+      const actor = identity(request);
+      return privateAi(room[1]!, actor, (await readJson(request)).data);
+    }
     const { raw, data } = await readJson(request);
     if (capture) {
       const bearer = /^Bearer ([A-Za-z0-9_-]{32})$/.exec(request.headers.authorization ?? '')?.[1];
@@ -132,16 +165,40 @@ export function coreServer(store: Store, { clock = Date.now, account = emulatorA
     if (path === '/api/rooms') return rooms.create(actor, data);
     if (room?.[2] === 'reconnect') {
       schema(z.strictObject({}), data);
-      return rooms.reconnect(room[1]!, actor);
+      const roomId = room[1]!;
+      const result = await rooms.reconnect(roomId, actor);
+      const status = await rooms.view(roomId, actor, 'status');
+      if ('state' in status && 'participation' in status && status.state === 'active' &&
+          status.participation === 'host' && (scheduled.has(roomId) || scheduled.size < 128)) {
+        scheduled.set(roomId, { actor: { credential: actor.credential, csrf: result.csrf },
+          due: scheduled.get(roomId)?.due ?? clock() + 120_000 });
+      }
+      return result;
     }
-    if (room) return rooms.mutate(schema(id, room[1]), actor, room[2]!, data);
+    if (room) {
+      const [ , roomId, action ] = room;
+      if (action === 'support' || action === 'shared') return sharedAi.execute(roomId!, actor, action, data);
+      if (action === 'agenda' || action === 'share') return sharedAi.edit(roomId!, actor, action, data);
+      if (action === 'evidence') return sharedAi.read(roomId!, actor, action, data);
+    }
+    if (room) {
+      const roomId = schema(id, room[1]);
+      const result = await rooms.mutate(roomId, actor, room[2]!, data);
+      if (room[2] === 'state' && 'state' in result) {
+        if (result.state === 'active' && !scheduled.has(roomId) && scheduled.size < 128) {
+          scheduled.set(roomId, { actor, due: clock() + 120_000 });
+        } else if (result.state !== 'active') scheduled.delete(roomId);
+      }
+      if (room[2] === 'delete') scheduled.delete(roomId);
+      return result;
+    }
     if (path === '/api/admin/budget/reserve') return lifecycle.budget(actor, 'reserve', data);
     if (path === '/api/admin/budget/settle') return lifecycle.budget(actor, 'settle', data);
     if (deletion) return lifecycle.deleteRoom(actor, deletion[1]!);
     return reject(404, 'not-found');
   }
 
-  return createServer({ requestTimeout: 15_000, headersTimeout: 8_000, maxHeaderSize: 8192 }, (request, response) => {
+  const server = createServer({ requestTimeout: 15_000, headersTimeout: 8_000, maxHeaderSize: 8192 }, (request, response) => {
     void route(request, response).then(data => send(response, 200, data)).catch(error => {
       request.resume();
       if (error instanceof Refused) {
@@ -153,4 +210,7 @@ export function coreServer(store: Store, { clock = Date.now, account = emulatorA
       }
     });
   });
+  const timer = setInterval(() => { void tick(); }, 1000).unref();
+  server.once('close', () => { clearInterval(timer); scheduled.clear(); });
+  return server;
 }

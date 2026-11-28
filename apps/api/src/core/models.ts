@@ -20,7 +20,7 @@ export type Room = {
   capturer: string | null; explainedVersion: number;
   pair: { hash: string; key: string; expires: number } | null;
   captures: Capture[];
-  cursor: number; changes: { cursor: number; kind: 'state' | 'caption'; sessionId?: string; eventId?: string; revision?: number }[];
+  cursor: number; changes: { cursor: number; kind: 'state' | 'caption' | 'ai'; sessionId?: string; eventId?: string; revision?: number }[];
   operations: { actor: string; id: string; hash: string; result: object }[];
 };
 export type Ledger = {

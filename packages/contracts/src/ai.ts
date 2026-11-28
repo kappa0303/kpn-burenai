@@ -43,3 +43,74 @@ export type SharedAiResponse = z.infer<typeof sharedAiResponse>;
 export type PrivateAiResponse = z.infer<typeof privateAiResponse>;
 export interface SharedAiProvider { generateShared(request: SharedAiRequest): Promise<SharedAiResponse> }
 export interface PrivateAiProvider { generatePrivate(request: PrivateAiRequest): Promise<PrivateAiResponse> }
+
+// Phase 3. The foundation schemas above remain available to Phase 0 callers.
+export const meetingEvidence = z.strictObject({
+  roomId: id, sessionId: id, eventId: id, revision: positive, seq: positive,
+  span: z.strictObject({ start: nonnegative, end: positive }).refine(s => s.start < s.end)
+});
+export type MeetingEvidence = z.infer<typeof meetingEvidence>;
+const evidence = z.array(meetingEvidence).max(6);
+export const candidateKind = z.enum(['observation', 'issue', 'decision', 'deferred', 'task',
+  'proposal', 'agenda', 'split', 'merge']);
+export const meetingCandidate = z.strictObject({
+  kind: candidateKind, text: text(740), refs: evidence, assigneeId: z.null(), dueAt: z.null(),
+  suggestedAgendaStatus: z.enum(['pending', 'discussing', 'discussed', 'confirmed']).nullable()
+}).refine(item => (item.refs.length > 0 || item.kind === 'proposal') &&
+  (item.kind === 'agenda') === (item.suggestedAgendaStatus !== null));
+
+const meetingInput = {
+  roomId: id, requestId: id, reservationId: id, consentVersion: positive, policyVersion: z.literal(1),
+  generation: positive, dataVersion: nonnegative, deadline: positive,
+  limits: z.strictObject({ inputBytes: positive.max(24000), outputBytes: positive.max(12000) }),
+  hasGaps: z.boolean(),
+  context: z.array(z.strictObject({ ref: meetingEvidence, text: text(4096) })).max(24)
+};
+export const meetingSharedRequest = z.discriminatedUnion('purpose', [
+  z.strictObject({ ...meetingInput, scope: z.literal('shared'), purpose: sharedPurpose.exclude(['shared-chat']),
+    currentTopic: text(240).nullable(), agendaTitles: z.array(text(240)).max(24) }),
+  z.strictObject({ ...meetingInput, scope: z.literal('shared'), purpose: z.literal('shared-chat'),
+    question: text(4096), history: z.array(z.strictObject({ id, text: text(4096) })).max(4) })
+]);
+export const meetingPrivateRequest = z.strictObject({
+  ...meetingInput, scope: z.literal('private'), purpose: z.literal('private-chat'), question: text(4096)
+});
+export const meetingAiResult = z.discriminatedUnion('status', [
+  z.strictObject({
+    status: z.literal('ok'), scope: z.enum(['private', 'shared']), requestId: id,
+    usage: nonnegative.nullable(), certainty: z.enum(['limited', 'insufficient']),
+    topic: z.strictObject({ title: text(240), summary: text(740), refs: evidence.min(1) }).nullable(),
+    items: z.array(meetingCandidate).max(12)
+  }),
+  z.strictObject({
+    status: z.enum(['refused', 'rate-limited', 'timeout', 'revoked']), usage: nonnegative.nullable()
+  })
+]);
+export type MeetingSharedRequest = z.infer<typeof meetingSharedRequest>;
+export type MeetingPrivateRequest = z.infer<typeof meetingPrivateRequest>;
+export type MeetingAiResult = z.infer<typeof meetingAiResult>;
+export type MeetingCandidate = z.infer<typeof meetingCandidate>;
+export interface MeetingSharedProvider {
+  generateShared(input: MeetingSharedRequest, signal: AbortSignal): Promise<unknown>;
+}
+export interface MeetingPrivateProvider {
+  generatePrivate(input: MeetingPrivateRequest, signal: AbortSignal): Promise<unknown>;
+}
+
+export const privateQuestionInput = z.strictObject({ requestId: id, question: text(4096) });
+export const sharedQuestionInput = z.strictObject({ requestId: id, text: text(4096) });
+export const meetingSupportInput = z.strictObject({ requestId: id, function: supportPurpose });
+export const explicitShareInput = z.strictObject({ opId: id, selectedText: text(4096), confirmation: z.literal('all-participants') });
+export const meetingAgendaInput = z.strictObject({ opId: id, expectedVersion: nonnegative, agendaId: id.optional(),
+  title: text(240), status: z.enum(['pending', 'discussing', 'discussed', 'confirmed']),
+  topicIds: z.array(id).max(8), conclusion: text(740).nullable(), refs: z.array(meetingEvidence).max(6) })
+  .refine(value => value.status === 'confirmed' ? value.conclusion !== null : value.conclusion === null);
+
+export type PrivateQuestionInput = z.infer<typeof privateQuestionInput>;
+export type SharedQuestionInput = z.infer<typeof sharedQuestionInput>;
+export type MeetingSupportInput = z.infer<typeof meetingSupportInput>;
+export type ExplicitShareInput = z.infer<typeof explicitShareInput>;
+export type MeetingAgendaInput = z.infer<typeof meetingAgendaInput>;
+export type MeetingAnswer = Omit<Extract<MeetingAiResult, { status: 'ok' }>, 'usage'>;
+export type PrivateMeetingAnswer = MeetingAnswer & { scope: 'private'; topic: null };
+export type SharedMeetingAnswer = MeetingAnswer & { scope: 'shared' };

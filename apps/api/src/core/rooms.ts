@@ -12,6 +12,7 @@ const credentials = /^[A-Za-z0-9_-]{32}$/;
 export const roomKey = (id: string) => `rooms/${id}`;
 export const ledgerKey = (id: string) => `ledgers/${id}`;
 export const sessionKey = (value: string) => `sessions/${digest(value)}`;
+export const aiKey = (id: string) => `meetingai/${id}`;
 export const roomKeys = (id: string) => [roomKey(id), ledgerKey(id)];
 
 export function schema<T extends z.ZodType>(validator: T, raw: unknown): z.output<T> {

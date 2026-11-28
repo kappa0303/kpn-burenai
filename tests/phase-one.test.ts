@@ -231,9 +231,9 @@ test('P1 HTTPのOrigin/CSRF/Cookie、本文上限、個人本文の無保存と�
     await f.operate(f.host, 'approve', { memberId: guest.memberId });
     const privatePath = `/api/rooms/${f.roomId}/private`;
     for (const actor of [f.host, f.operator, f.outsider, guest]) {
-      const blocked = await publish(privatePath, { question: 'PRIVATE-ONLY-17' },
+      const blocked = await publish(privatePath, { requestId: 'p1-regression', question: 'PRIVATE-ONLY-17' },
         { Cookie: `kpn_local_session=${actor.credential}`, 'X-CSRF-Token': actor.csrf });
-      assert.equal(blocked.status, 404);
+      assert.equal(blocked.status, 403);
       assert.equal(blocked.headers.get('cache-control'), 'no-store');
       assert.doesNotMatch(await blocked.text(), /PRIVATE-ONLY-17/);
     }
