@@ -1,9 +1,11 @@
-import { foundationServer, safeLog } from './http';
+import { safeLog } from './http';
+import { coreServer } from './core/http';
+import { firestoreStore } from './core/store';
 import { assertLocalEnvironment, local } from './local-config';
 
 try {
   assertLocalEnvironment(process.env);
-  foundationServer().on('error', () => {
+  coreServer(firestoreStore()).on('error', () => {
     safeLog('unexpected-error');
     process.exitCode = 1;
   }).listen(local.apiPort, local.apiHost);

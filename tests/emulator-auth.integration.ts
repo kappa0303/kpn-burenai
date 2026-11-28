@@ -26,3 +26,13 @@ test('Auth Emulator issues a demo token and resets the synthetic account', async
   const failure = await signIn.json() as { error: { message: string } };
   assert.match(failure.error.message, /^(EMAIL_NOT_FOUND|INVALID_LOGIN_CREDENTIALS)$/);
 });
+
+test('Phase 1 Auth transport checks allowlisted demo credentials and separates operator', async () => {
+  const { seedLocalPrincipals, syntheticPassword } = await import('../scripts/seed-p1');
+  const { emulatorAccount } = await import('../apps/api/src/core/security');
+  await seedLocalPrincipals();
+  assert.equal((await emulatorAccount('host@example.invalid', syntheticPassword)).role, 'host');
+  assert.equal((await emulatorAccount('operator@example.invalid', syntheticPassword)).role, 'operator');
+  await assert.rejects(emulatorAccount('host@example.invalid', 'wrong-synthetic'), { status: 401 });
+  await assert.rejects(emulatorAccount('unknown@example.invalid', syntheticPassword), { status: 401 });
+});

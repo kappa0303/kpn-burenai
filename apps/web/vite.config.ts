@@ -8,6 +8,6 @@ export default defineConfig({
   envPrefix: 'KPN_NO_CLIENT_CONFIGURATION_',
   server: {
     host: '127.0.0.1', strictPort: true,
-    proxy: { '^/api/health$': `http://${local.apiHost}:${local.apiPort}` }
+    proxy: { '/api': `http://${local.apiHost}:${local.apiPort}` }
   }
 });

@@ -24,6 +24,8 @@ try {
     XDG_CONFIG_HOME: join(home, 'config'),
     XDG_CACHE_HOME: join(home, 'cache'),
     FIREBASE_EMULATORS_PATH: join(home, 'emulators'),
+    NO_PROXY: ['127.0.0.1', 'localhost', '::1', process.env.NO_PROXY, process.env.no_proxy].filter(Boolean).join(','),
+    no_proxy: ['127.0.0.1', 'localhost', '::1', process.env.NO_PROXY, process.env.no_proxy].filter(Boolean).join(','),
     CI: 'true',
     NO_UPDATE_NOTIFIER: '1'
   };
