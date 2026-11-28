@@ -1,4 +1,22 @@
-# Phase 4A 統合と Phase 5B の引き継ぎ
+# Phase 5B 引き継ぎ
+
+統合ブランチ `feature/mvp-p5b-integration`、比較対象 `feature/mvp-p4a-caption-storage`。[ドラフト PR #16](https://github.com/kappa0303/kpn-burenai/pull/16)。起点 `978bf19b603d2794052353d3c9ff1842aacf5cc9`、取り込み `38f946ec4b7b707c913332bdbf5d5be8e14da7f3`、両方を親に持つ統合 `b1ad1dccf48bd0d6539f270376eb4d333b723087`。差分は `git diff --stat 978bf19 HEAD` で取得できる。
+
+- [競合と判断・自己レビュー](../decisions/mvp-p5b-integration.md)
+- [容量・性能・安全性・R01〜R16](../testing/mvp-p5b.md)
+- [ポーリング・費用再評価データ](../testing/mvp-p5b-cost.md)
+- [利用者の段階別試験、隔離環境、実AIとデータ承認](../testing/mvp-p5b-device.md)
+- [ローカル、CIと実時間耐久、拡張ZIP再生成](../development/mvp-p5b.md)
+
+## 未解決課題
+
+- 実時間120分を3人と4人で実行し、30分ごとの指数・ACK・送信保留・CPUとRSS・効率を比較する。参加者描画遅延の分布と長時間のスリープ・タブバックグラウンド・プロセス再起動・実回線障害も計測する。
+- 端末の隔離LAN＋HTTPS、Secure Cookie、認証／失効、送信先、端末削除を承認・実装・検証する。合成環境のPC/スマホ試験準備と、一人の既存Meetローカル取得の再検証に着手可能。実Meet字幕送信、実AI、実データ利用は承認・対策が完了するまで有効化できない。
+- 事業者保持・PITR・バックアップ・物理消去、独立台帳と隔離復旧、個人用IAM、独立レビュー、運用者による停止・復旧を別工程で実証する。
+- W02／W06の地域別最新SKUと適用契約を確認し、外向き通信・課金上の操作・定期走査・日次集中・実AI入出力を対象として月額500円を再判定する。
+- npmの開発依存の中程度14件の更新候補を、Java 21とEmulator、Node 22/24で検証する。添付許可・抽出、期限内の終了後追加質問、本人継続認証、他端末または別開発ツールでのゼロからの再現は後続。
+
+## Phase 5A 時点の引き継ぎ記録
 
 ## Phase 4A 統合
 
