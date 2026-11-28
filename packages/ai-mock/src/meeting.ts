@@ -40,7 +40,7 @@ function generate(input: Request, scenario: Scenario): unknown {
   const structured = input.purpose === 'minutes';
   const periodic = input.purpose === 'summary' || input.purpose === 'timeline' || input.purpose === 'agenda';
   const items: MeetingCandidate[] = [];
-  for (const line of ('question' in input ? questionContext : context).slice(-8)) {
+  for (const line of periodic ? context : ('question' in input ? questionContext : context).slice(-8)) {
     const kind = signals.find(([, pattern]) => pattern.test(line.text))?.[0];
     if (!periodic && input.purpose === 'decisions' && kind !== 'decision' ||
         !periodic && input.purpose === 'tasks' && kind !== 'task' ||
@@ -62,10 +62,10 @@ function generate(input: Request, scenario: Scenario): unknown {
     if (context.length >= 2) items.push({ kind: 'proposal', text: '引用箇所の対象・期間・条件が一致するか確認してください。',
       refs: context.slice(-2).map(line => line.ref), assigneeId: null, dueAt: null, suggestedAgendaStatus: null });
   }
-  const marker = [...context].reverse().map(line => line.text.match(
+  const marker = [...context].reverse().map(line => ({ ref: line.ref, match: line.text.match(
     /^(?:(?:話題|議題)[:：]|次は)\s*([^。！？、\n]+?)(?:です[。！？]|[。！？、\n]|$)|^([^。！？、\n]+?)(?:に戻り|に戻ろう)/u
-  )).find(Boolean);
-  const title = marker?.[1] ?? marker?.[2];
+  ) })).find(line => line.match);
+  const title = marker?.match?.[1] ?? marker?.match?.[2];
   const agendaTitle = input.scope === 'shared' && 'agendaTitles' in input
     ? input.agendaTitles.find(value => latest?.text.includes(value)) : undefined;
   const sharedTopic = input.scope === 'shared' && 'currentTopic' in input ? input.currentTopic : null;
@@ -76,9 +76,9 @@ function generate(input: Request, scenario: Scenario): unknown {
     ...(usageReceipt && scenario !== 'unknown-usage' && { usageReceipt }),
     topic: periodic && latest ? {
       title: [...(title || agendaTitle || sharedTopic || latest.text)].slice(0, 20).join(''),
-      summary: [...latest.text].slice(0, 60).join(''), refs: [latest.ref]
+      summary: [...latest.text].slice(0, 60).join(''), refs: marker && marker.ref !== latest.ref ? [latest.ref, marker.ref] : [latest.ref]
     } : null,
-    items: periodic || structured ? items : items.slice(-3)
+    items: periodic ? items.slice(-12) : structured ? items : items.slice(-3)
   } satisfies MeetingAiResult;
   if (scenario === 'ungrounded') {
     result.items.push({ kind: 'observation', text: '合成の架空根拠', assigneeId: null, dueAt: null, suggestedAgendaStatus: null,

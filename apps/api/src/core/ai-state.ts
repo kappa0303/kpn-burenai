@@ -13,9 +13,13 @@ type Topic = NonNullable<Output['topic']> & { id: string; version: number; inter
 }[] };
 export type Job = { id: string; actorId: string; purpose: string; fingerprint: string;
   state: 'running' | 'complete' | 'failed' | 'cancelled'; until: number; reason: string | null };
+type Processed = [hash: string, seq: number, revision: number, generation: number, consentVersion: number];
+
 export type MeetingAi = {
   version: number; captionCursor?: number; lastPeriodic: number | null; currentTopicId: string | null; topics: Topic[];
-  processed: Record<string, string>; candidates: MeetingCandidate[]; agenda: AgendaItem[];
+  processed: Record<string, Processed | string>;
+  latestProcessed?: { generation: number; at: string };
+  lastWindow?: { selected: number; received: number; rebound: number; arrivalWatermark: number }; candidates: MeetingCandidate[]; agenda: AgendaItem[];
   agendaHistory: AgendaItem[];
   summary: PublicOutput | null; messages: { id: string; version: number; author: string;
     kind: 'post' | 'question'; text: string; answer: PublicOutput | null }[];
@@ -37,10 +41,58 @@ export function publicOutput(output: Output): PublicOutput {
     certainty: output.certainty, items: output.items, topic: output.topic };
 }
 
-export function foldSummary(state: MeetingAi, output: Output, lines: CaptionLine[], now: number, generation: number) {
+function markProcessed(state: MeetingAi, line: CaptionLine, consentVersion: number) {
+  const { seq, revision } = line.ref;
+  state.processed[evidenceKey(line.ref)] = [line.hash, seq, revision, line.generation, consentVersion];
+  if (state.latestProcessed?.generation !== line.generation || state.latestProcessed.at < line.observedAt) {
+    state.latestProcessed = { generation: line.generation, at: line.observedAt };
+  }
+}
+
+export function versionProcessed(state: MeetingAi, line: CaptionLine) {
+  const old = state.processed[evidenceKey(line.ref)];
+  if (!Array.isArray(old)) return false;
+  const [hash, seq, revision, generation] = old;
+  return generation === line.generation && seq === line.ref.seq && revision === line.ref.revision && hash === line.hash;
+}
+
+export function rebindSummaryEvidence(state: MeetingAi, line: CaptionLine, consentVersion: number) {
+  const old = state.processed[evidenceKey(line.ref)];
+  if (!Array.isArray(old)) return false;
+  const [hash, seq, revision, generation, consent] = old;
+  if (generation !== line.generation || consent !== consentVersion || hash !== line.hash ||
+      seq >= line.ref.seq || revision >= line.ref.revision) return false;
+  function replace(refs: MeetingEvidence[]) {
+    let changed = false;
+    const next = refs.map(ref => {
+      if (ref.roomId !== line.ref.roomId || evidenceKey(ref) !== evidenceKey(line.ref) ||
+          ref.seq !== seq || ref.revision !== revision) return ref;
+      const updated = { ...ref, seq: line.ref.seq, revision: line.ref.revision };
+      if (!evidenceMatches(line, updated)) return ref;
+      changed = true;
+      return updated;
+    });
+    return changed ? next : refs;
+  }
+  const replaceRefs = (item: { refs: MeetingEvidence[] }) => { item.refs = replace(item.refs); };
+  if (state.summary?.topic) replaceRefs(state.summary.topic);
+  state.summary?.items.forEach(replaceRefs);
+  state.candidates.forEach(replaceRefs);
+  for (const topic of state.topics) {
+    const refs = replace(topic.refs);
+    if (refs !== topic.refs) topic.version++;
+    topic.refs = refs;
+    topic.intervals.forEach(replaceRefs);
+  }
+  markProcessed(state, line, consentVersion);
+  return true;
+}
+
+export function foldSummary(state: MeetingAi, output: Output, lines: CaptionLine[], now: number,
+  generation: number, consentVersion: number) {
   state.lastPeriodic = now;
   state.summary = publicOutput(output);
-  for (const line of lines) state.processed[evidenceKey(line.ref)] = line.hash;
+  for (const line of lines) markProcessed(state, line, consentVersion);
   for (const item of output.items) {
     const ref = item.refs[0];
     const matching = state.candidates.findIndex(candidate => candidate.kind === item.kind && ref && candidate.refs[0] &&
@@ -49,7 +101,9 @@ export function foldSummary(state: MeetingAi, output: Output, lines: CaptionLine
     else state.candidates.push(item);
   }
   // Retain the recent AI candidates. Human versions are stored independently.
-  state.candidates = state.candidates.slice(-48);
+  const unresolved = (item: MeetingCandidate) => item.kind === 'issue' || item.kind === 'deferred';
+  state.candidates = [...state.candidates.filter(unresolved).slice(-96),
+    ...state.candidates.filter(item => !unresolved(item)).slice(-48)];
   if (!output.topic) return;
   const from = lines[0]!.observedAt;
   const to = lines.at(-1)!.observedAt;

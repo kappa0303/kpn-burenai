@@ -69,7 +69,7 @@ const meetingInput = {
   generation: positive, dataVersion: nonnegative, deadline: positive,
   limits: z.strictObject({ inputBytes: positive.max(24000), outputBytes: positive.max(12000) }),
   hasGaps: z.boolean(),
-  context: z.array(z.strictObject({ ref: meetingEvidence, text: text(4096) })).max(24)
+  context: z.array(z.strictObject({ ref: meetingEvidence, text: text(4096) })).max(64)
 };
 export const meetingSharedRequest = z.discriminatedUnion('purpose', [
   z.strictObject({ ...meetingInput, scope: z.literal('shared'), purpose: sharedPurpose.exclude(['shared-chat']),

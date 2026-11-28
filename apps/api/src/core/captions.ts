@@ -140,10 +140,14 @@ export function captionService(store: Store, clock: Clock) {
           createdCursor: observed?.createdCursor ?? changeCursor, changeCursor };
         const gapChanged = event.seq <= sequence.highest || event.seq - sequence.highest > 1;
         receive(sequence, event.seq);
+        if (!stale && event.state === 'final') {
+          sequence.highestFinal = Math.max(sequence.highestFinal ?? 0, event.seq);
+          room.finalCaptionChanges = (room.finalCaptionChanges ?? 0) + 1;
+        }
         if (!stale) {
           capture.lastCaptionAt = Math.max(capture.lastCaptionAt ?? room.activeSince ?? now, Date.parse(event.capturedAt));
           notify(room, { kind: 'caption', sessionId: capture.id, seq: event.seq });
-          if (observed || gapChanged) room.aiViewCursor = room.cursor;
+          if (event.state === 'final' || observed || gapChanged) room.aiViewCursor = room.cursor;
         } else if (gapChanged) notify(room);
         acks.push(ack);
         accepted++;

@@ -53,6 +53,37 @@ export async function changedContext(room: Room, reads: TransactionReads, after:
   return [...rows.values()].flatMap(row => lineFromHead(room, row as CaptionHead));
 }
 
+export async function pendingContext(room: Room, reads: TransactionReads, checkpoint: number,
+  include = (line: CaptionLine) => line.generation === room.generation) {
+  let after = checkpoint;
+  let count = 0;
+  let bytes = 0;
+  let oldest: string | null = null;
+  let latest: string | null = null;
+  for (;;) {
+    const rows = await reads.page(captionCollection(room.id), { finalSince: after, limit: 128 });
+    const heads = [...rows.values()] as CaptionHead[];
+    for (const line of heads.flatMap(head => lineFromHead(room, head))) {
+      if (!include(line)) continue;
+      count++;
+      bytes += Buffer.byteLength(line.text);
+      if (oldest === null || line.observedAt < oldest) oldest = line.observedAt;
+      if (latest === null || line.observedAt > latest) latest = line.observedAt;
+    }
+    if (heads.length < 128) return { count, bytes, oldest, latest, through: heads.at(-1)?.changeCursor ?? after };
+    after = heads.at(-1)!.changeCursor;
+  }
+}
+
+export async function captionPositions(room: Room, reads: TransactionReads) {
+  const captures = room.captures.filter(capture => capture.generation === room.generation);
+  const rows = await reads.get(captures.map(capture => sequenceKey(room.id, capture.id)));
+  return captures.map(capture => {
+    const sequence = rows.get(sequenceKey(room.id, capture.id)) as Sequence | undefined;
+    return { sessionId: capture.id, acceptedSeq: sequence?.highest ?? 0, finalSeq: sequence?.highestFinal ?? null };
+  });
+}
+
 export async function referencedContext(room: Room, reads: TransactionReads,
   refs: readonly { roomId: string; sessionId: string; eventId: string }[]) {
   const keys = [...new Set(refs.filter(ref => ref.roomId === room.id)
