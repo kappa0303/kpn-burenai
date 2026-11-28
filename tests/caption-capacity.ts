@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 import { meetingSharedMock } from '@kpn/ai-mock';
-import { mockMaximum } from '../apps/api/src/core/budget';
-import { supportPurpose } from '@kpn/contracts';
+import { budgetKey, budgetSummary, mockMaximum } from '../apps/api/src/core/budget';
+import { billingMonth, supportPurpose } from '@kpn/contracts';
 import type { BudgetSummary, CaptionAck, CaptionEvent } from '@kpn/contracts';
 import { captionCollection, receiptKey } from '../apps/api/src/core/caption-storage';
 import { sharedMeetingAi } from '../apps/api/src/core/ai-shared';
@@ -79,6 +79,10 @@ export async function captionCapacity(base: Store, kind: string, size: number, c
   const metrics = measuredStore(base);
   const { store, counts, maximum, sizes, contextReads } = metrics;
   const f = await phaseOneFixture(store);
+  // Firestore capacity cases share an emulator and monthly ledger. Read the starting
+  // balance outside the instrumented workload so each case reports its own usage.
+  const budgetBefore = await base.transact([budgetKey], async (records, reads) =>
+    ({ value: await budgetSummary(records, reads, billingMonth(f.clock)) }));
   const participants = await Promise.all(Array.from({ length: size - 1 }, () => f.join()));
   for (const member of participants) await f.operate(f.host, 'approve', { memberId: member.memberId });
   await f.prepare('start', participants);
@@ -264,8 +268,8 @@ export async function captionCapacity(base: Store, kind: string, size: number, c
     [roomKey(f.roomId), ledgerKey(f.roomId), aiKey(f.roomId), minutesKey(f.roomId)].includes(key)).reduce((sum, [, size]) => sum + size, 0);
   assert.equal([...sizes.keys()].filter(key => key.startsWith(captionCollection(f.roomId) + '/receipt-')).length, accepted);
   const budget = await f.lifecycle.budget(f.operator, 'view') as BudgetSummary;
-  const mockActualMicroyen = budget.featureCosts.summary ?? 0;
-  assert.equal(budget.counts.summary, attempts.length);
+  const mockActualMicroyen = (budget.featureCosts.summary ?? 0) - (budgetBefore.featureCosts.summary ?? 0);
+  assert.equal((budget.counts.summary ?? 0) - (budgetBefore.counts.summary ?? 0), attempts.length);
   assert.equal(mockActualMicroyen, 0);
   const deleteCount = counts.deletes;
   f.advance(7 * day);
