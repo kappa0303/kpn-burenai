@@ -12,7 +12,7 @@ from time import monotonic, time
 from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import expect, sync_playwright
-from meeting import BASE_URL, PASSWORD, button, create_room, open_controls
+from meeting import BASE_URL, PASSWORD, ask_private, button, create_room, open_controls
 
 
 def confirm_versioned(page, label, operation):
@@ -85,6 +85,43 @@ def wait_for_diagnostic(ext, key, minimum, timeout):
     raise AssertionError(f"{key} did not reach {minimum}")
 
 
+def watch_render(page):
+    page.evaluate("""() => {
+        const seen = new WeakMap();
+        const samples = window.captionRenderMs = [];
+        const timeline = document.querySelector('#timeline');
+        new MutationObserver(() => {
+            const now = Date.now();
+            for (const time of timeline.querySelectorAll('details ol time[datetime]')) {
+                if (seen.get(time) === time.dateTime) continue;
+                seen.set(time, time.dateTime);
+                const lag = now - Date.parse(time.dateTime);
+                if (lag >= 0 && samples.length < 8000) samples.push(lag);
+            }
+        }).observe(timeline, { subtree: true, childList: true, attributes: true, attributeFilter: ['datetime'] });
+    }""")
+
+
+def render_metrics(pages):
+    return [{"device": index, "visibility": page.evaluate("document.visibilityState"),
+             "samples": len(values), "captionRenderMs": stats(values)}
+            for index, page in enumerate(pages, 1)
+            if (values := page.evaluate("window.captionRenderMs")) is not None]
+
+
+def run_support(page, labels):
+    page.bring_to_front()
+    button(page, "支援").click()
+    panel = page.locator(".panel[data-panel='支援']")
+    others = panel.locator("details")
+    if not others.evaluate("node => node.open"):
+        others.locator("summary").click()
+    for label in labels:
+        with page.expect_response(lambda response: response.url.endswith("/support")) as received:
+            button(panel, label).click()
+        assert received.value.ok, (label, received.value.status)
+
+
 def stats(values):
     values = sorted(values)
     if not values:
@@ -103,6 +140,7 @@ def http_metrics(after_ms=0):
         "operations": dict(Counter(f'{r["method"]} {r["action"]} {r["status"]}' for r in rows)),
         "serverBatchMs": stats(r["ms"] for r in rows if r["action"] == "batch" and r["method"] == "POST" and r["status"] == 200),
         "syncResponseBytes": stats(r["bytes"] for r in rows if r["action"] in {"sync", "snapshot"} and r["status"] == 200),
+        "deleteRequestMs": stats(r["ms"] for r in rows if r["action"] == "delete-worker" and r["status"] == 200),
         "droppedCommittedAck": sum(row["dropped"] for row in rows),
     }
 
@@ -189,6 +227,8 @@ def main():
             explain(guests[0])
             button(host, "会議を開始").click()
             expect(host.locator(".statuses").get_by_text("会議中")).to_be_visible()
+            for page in [host, *guests]:
+                watch_render(page)
             state_path = BASE_URL + f"api/rooms/{room}/status"
             first = context.request.get(state_path).json()
             started = monotonic()
@@ -217,7 +257,24 @@ def main():
 
             expect(guest.locator("#timeline article").first).to_be_visible(timeout=95_000)
             wait_for_diagnostic(ext, "rotations", 1, 45)
-            report(ext, started, participants, "short-fixture", http=http_metrics())
+            report(ext, started, participants, "short-fixture", http=http_metrics(), render=render_metrics([host, *guests]))
+            expect(guest.locator("#agenda").get_by_text("会場", exact=True)).to_be_visible()
+            run_support(guest, ["抜け漏れ確認", "未解決事項", "別の視点", "アイデア・提案"])
+            run_support(guests[0], ["次に話すこと", "矛盾確認", "決定事項の確認", "宿題・タスクの確認", "会議終了前チェック"])
+
+            private_text = "本人限定の合成カナリア"
+            ask_private(guest, private_text)
+            button(guest, "この質問の共有を確認").click()
+            guest.get_by_label("公開される本文").fill("編集した共有用の合成本文")
+            button(guest, "確認して実行").click()
+            button(host, "共有").click()
+            expect(host.get_by_text("編集した共有用の合成本文", exact=True)).to_be_visible(timeout=25_000)
+            expect(host.get_by_text(private_text, exact=True)).to_have_count(0)
+            button(guest, "共有").click()
+            guest.get_by_label("全員に公開する質問").fill("合成の会場を確認できますか？")
+            button(guest, "公開前に確認する").click()
+            button(guest, "確認して実行").click()
+            expect(host.get_by_text("合成の会場を確認できますか？", exact=True)).to_be_visible(timeout=25_000)
 
             guest.context.set_offline(True)
             expect(guest.get_by_text("接続確認中・操作停止")).to_be_visible()
@@ -231,7 +288,8 @@ def main():
                     while monotonic() < deadline:
                         ext.wait_for_timeout(max(1, min(5000, (deadline - monotonic()) * 1000)))
                         assert diagnostics(ext)["phase"] == "capturing"
-                    sample = report(ext, started, participants, f"{minutes}min", http=http_metrics())
+                    sample = report(ext, started, participants, f"{minutes}min", http=http_metrics(),
+                                    render=render_metrics([host, *guests]))
                     assert sample["rotations"] > 0 and sample["leaseRenewals"] > 0
                 expected += 476 * participants * 3 - participants + 2
                 expect(ext.locator("#metrics")).to_contain_text(f"永続ACK {expected}", timeout=15_000)
@@ -255,10 +313,22 @@ def main():
             assert second["generation"] > first["generation"]
             pair(ext, host, room, second["generation"], second["consentVersion"], participants)
             expect(ext.locator("#metrics")).to_contain_text(re.compile(r"永続ACK [1-9]"), timeout=18_000)
+            open_controls(host)
             button(host, "会議を終了").click()
             button(host, "確認して実行").click()
             expect(host.get_by_text("下書き・確認待ち", exact=True)).to_be_visible(timeout=20_000)
             expect(ext.locator("#status")).to_contain_text("停止中", timeout=18_000)
+            button(host, "議事録を編集").click()
+            host.get_by_label("議事録本文").fill("# 合成議事録\n\n主催者確認済み")
+            button(host, "確認して保存").click()
+            expect(host.get_by_text("人が確認済み", exact=True)).to_be_visible()
+            with host.expect_download() as downloaded:
+                button(host, "Markdown出力").click()
+            assert "主催者確認済み" in Path(downloaded.value.path()).read_text()
+            button(guest, "個人").click()
+            expect(guest.get_by_text(private_text, exact=True)).to_be_visible()
+            button(guest, "保存せず破棄").click()
+            expect(guest.get_by_text(private_text, exact=True)).to_have_count(0)
 
             open_controls(host)
             deletion_start = time() * 1000
@@ -269,8 +339,12 @@ def main():
             login = operator.request.post(BASE_URL + "api/auth/login", headers={"Origin": BASE_URL.rstrip("/")},
                                           data={"email": "operator@example.invalid", "password": PASSWORD})
             assert login.ok
-            result = operator.request.post(BASE_URL + f"api/admin/deletion/{room}",
-                headers={"Origin": BASE_URL.rstrip("/"), "X-CSRF-Token": login.json()["csrf"]}, data={})
+            for _ in range(30):
+                result = operator.request.post(BASE_URL + f"api/admin/deletion/{room}",
+                    headers={"Origin": BASE_URL.rstrip("/"), "X-CSRF-Token": login.json()["csrf"]}, data={})
+                if result.status != 429:
+                    break
+                ext.wait_for_timeout(1000)
             assert result.ok and result.json()["deleted"]
             report(ext, started, participants, "deleted", http=http_metrics(), deletionHttp=http_metrics(deletion_start))
             print("Chromium MV3 synthetic capture, ACK, participant sync, stop, re-pair, minutes and deletion passed")
