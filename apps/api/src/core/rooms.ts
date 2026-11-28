@@ -304,7 +304,8 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
         return { value: output(previous.result) };
       }
       if (room.version !== input.expectedVersion) reject(409, 'conflict');
-      if (room.state === 'ended' && name !== 'delete' && name !== 'leave') reject(409, 'conflict');
+      const withdrawing = name === 'consent' && !(data as z.output<typeof actions.consent>).accept;
+      if (room.state === 'ended' && name !== 'delete' && name !== 'leave' && !withdrawing) reject(409, 'conflict');
       const sideEffects: Record<string, object | null> = {};
       switch (name) {
         case 'settings':
@@ -359,6 +360,7 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
             room.activeSince = now;
             room.generationStartCursor = room.cursor;
             ledger.generation = ++room.generation;
+            room.captureConsentVersion = room.consentVersion;
           } else if (transition === 'pause') {
             if (room.state !== 'active') reject(409, 'conflict');
             if (renewConsentOnPause) invalidateConsent(room);
@@ -367,6 +369,11 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
             stopCapture(room);
             room.state = 'ended';
             room.endedAt = now;
+            if (room.generation > 0 && room.captureConsentVersion === room.consentVersion &&
+                room.hostConsent === room.consentVersion && room.members.every(member =>
+                  member.status !== 'approved' || member.consent === room.consentVersion && now < member.expires)) {
+              room.minutesConsent = { purpose: 'minutes', version: room.consentVersion, generation: room.generation, endedAt: now };
+            }
             for (const capture of room.captures) capture.lease = Math.min(now, capture.lease);
             const ai = records.get(aiKey(roomId)) as MeetingAi | undefined;
             if (ai) {
@@ -395,7 +402,7 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
         }
         case 'leave':
           if (!actor.member) reject(403, 'forbidden');
-          if (actor.member.status === 'approved' && room.state !== 'ended') invalidateConsent(room);
+          if (actor.member.status === 'approved') invalidateConsent(room);
           actor.member.status = 'revoked';
           if (room.capturer === actor.id) room.capturer = null;
           break;

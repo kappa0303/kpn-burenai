@@ -4,7 +4,7 @@ import type { AgendaItem, AiState, Answer, Evidence as Source, Feature, MeetingA
 import { aiErrorState } from './connected-ai';
 import { downloadMinutes } from './download';
 import { Confirmation, RoomControls, stateLabels } from './host';
-import { errorText } from './room';
+import { ApiError, errorText } from './room';
 import type { useRoom } from './use-room';
 
 const tabs = ['会議', '支援', '個人', '共有'] as const;
@@ -137,7 +137,10 @@ function MinutesView({ adapter, endedAt, canEdit, connected, cursor }: {
         edit && await adapter.saveMinutes?.({ ...request, expectedVersion: edit.version, text: edit.text, confirmed: action === 'confirmed' });
       if (!controller.signal.aborted && updated) { setMinutes(updated); setEdit(undefined); }
     } catch (error) {
-      if (!controller.signal.aborted) setNotice(errorText(error));
+      if (!controller.signal.aborted) {
+        setNotice(action === 'regenerate' && error instanceof ApiError && error.code === 'budget' ?
+          '予算不足のため議事録AIを実行できません。' : errorText(error));
+      }
     } finally {
       setBusy(false);
       if (!controller.signal.aborted) setRefreshId(value => value + 1);
@@ -152,33 +155,42 @@ function MinutesView({ adapter, endedAt, canEdit, connected, cursor }: {
     <h2 tabIndex={-1}>会議終了・議事録</h2>
     {minutes?.expiresAt && <p>共有データの保存期限{"　"}{new Date(minutes.expiresAt).toLocaleString('ja-JP')}</p>}
     <p>{ready ? minutes.state === 'confirmed' ? '人が確認済み' : '下書き・確認待ち' : '議事録を生成中'}</p>
-    {minutes?.failed && <p>Mock AI生成を完了できなかったため、構造化データの下書きを表示しています。</p>}
-    {ready && <>
+    {minutes?.aiStatus && <p>{{
+      refused: '同意または取得条件を確認できないため、議事録AIの生成を拒否しました。',
+      revoked: '実行中に議事録AIの資格が失効しました。',
+      budget: '予算不足のため議事録AIを実行できません。',
+      failed: '議事録AIが失敗しました。共有情報から構成した下書きを表示しています。',
+      manual: '手動で作成した議事録'
+    }[minutes.aiStatus]}</p>}
+    {ready && markdown && <>
       <p style={{ whiteSpace: 'pre-wrap' }}>{markdown}</p>
       {minutes.refs?.map((ref, index) => <Evidence key={index}
         answer={{ state: 'ready', evidenceId: JSON.stringify(ref) }} adapter={adapter} scope="meeting" />)}
-      {canEdit && (edit ? <div className="flow">
-        {edit.version !== minutes.version && <p>他の更新があります。編集を閉じて最新の版を確認してください。</p>}
-        <label>議事録本文<textarea rows={14} maxLength={18000} value={edit.text}
-          onChange={event => setEdit({ ...edit, text: event.target.value })} /></label>
-        <div className="actions">
-          <button disabled={!connected || busy || edit.version !== minutes.version || !edit.text.trim()} onClick={() => void save('draft')}>下書き保存</button>
-          <button disabled={!connected || busy || edit.version !== minutes.version || !edit.text.trim()} onClick={() => void save('confirmed')}>確認して保存</button>
-          <button onClick={() => setEdit(undefined)}>編集を閉じる</button>
-        </div>
-      </div> : <div className="actions">
-        <button disabled={!connected || busy} onClick={() => setEdit({ version: minutes.version, text: markdown })}>議事録を編集</button>
-        <button disabled={!connected || busy || minutes.state === 'confirmed'} onClick={() => void save('regenerate')}>下書きを再生成</button>
-      </div>)}
+    </>}
+    {canEdit && minutes && (edit ? <div className="flow">
+      {edit.version !== minutes.version && <p>他の更新があります。編集を閉じて最新の版を確認してください。</p>}
+      <label>議事録本文<textarea rows={14} maxLength={18000} value={edit.text}
+        onChange={event => setEdit({ ...edit, text: event.target.value })} /></label>
+      <div className="actions">
+        <button disabled={!connected || busy || edit.version !== minutes.version || !edit.text.trim()} onClick={() => void save('draft')}>下書き保存</button>
+        <button disabled={!connected || busy || edit.version !== minutes.version || !edit.text.trim()} onClick={() => void save('confirmed')}>確認して保存</button>
+        <button onClick={() => setEdit(undefined)}>編集を閉じる</button>
+      </div>
+    </div> : <div className="actions">
+      <button disabled={!connected || busy} onClick={() => setEdit({ version: minutes.version, text: markdown })}>{markdown ? '議事録を編集' : '議事録を手動作成'}</button>
+      {minutes.state === 'draft' && minutes.aiStatus !== 'refused' &&
+        <button disabled={!connected || busy} onClick={() => void save('regenerate')}>下書きを再生成</button>}
+    </div>)}
+    {ready && <>
       <p>端末に保存したファイルはサーバーから削除できません。</p>
       <div className="actions">
-        <button disabled={!connected} onClick={async () => {
+        <button disabled={!connected || !markdown} onClick={async () => {
           try { await navigator.clipboard.writeText(text); setNotice('コピーしました。'); }
           catch { setNotice('コピーできませんでした。'); }
         }}>コピー</button>
-        <button disabled={!connected} onClick={() => downloadMinutes(text, 'txt')}>テキスト出力</button>
-        <button disabled={!connected} onClick={() => downloadMinutes(markdown, 'md')}>Markdown出力</button>
-        {navigator.canShare?.({ files: [sharedFile] }) && <button disabled={!connected}
+        <button disabled={!connected || !markdown} onClick={() => downloadMinutes(text, 'txt')}>テキスト出力</button>
+        <button disabled={!connected || !markdown} onClick={() => downloadMinutes(markdown, 'md')}>Markdown出力</button>
+        {markdown && navigator.canShare?.({ files: [sharedFile] }) && <button disabled={!connected}
           onClick={() => void navigator.share({ files: [sharedFile] }).catch(() => undefined)}>端末の共有メニュー</button>}
       </div>
     </>}

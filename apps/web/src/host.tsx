@@ -79,7 +79,7 @@ export function RoomControls({ room, status, summary }: {
   return <details className="section controls" open={summary.state === 'prepared' || summary.state === 'paused' ? true : undefined}>
     <summary>{host ? '主催者操作・同意' : '本人の同意・退出'}</summary>
     {!afterMeeting && <>
-      <p>取得・利用・保存方針の説明を確認し、Meetにいる方全員と同意を確認してください。Meetへの入退室は自動検知されません。</p>
+      <p>取得・利用・保存方針の説明を確認し、Meetにいる方全員と同意を確認してください。同意には、終了後の共有議事録を合成環境のMock AIで下書きする用途を含みます。Meetへの入退室は自動検知されません。</p>
       <ul className="plain">
         <li>本人の同意{"　"}{summary.myConsent ? '同意済み' : '同意が必要'}</li>
         <li>全員の同意{"　"}{summary.allConsented ? '確認済み' : '確認待ち'}</li>
@@ -98,6 +98,8 @@ export function RoomControls({ room, status, summary }: {
         }}>担当者の確認を登録</button>
       </div>}
     </>}
+    {afterMeeting && summary.myConsent && <button type="button" disabled={disabled} onClick={() =>
+      void room.act('consent', { version: summary.consentVersion, accept: false })}>議事録AIへの同意を撤回する</button>}
     {status.captureStatus && !afterMeeting && <CaptureControls
       key={`${summary.roomId}:${summary.generation}:${summary.consentVersion}:${summary.state}:${status.captureStatus.claimed}`}
       room={room} status={status} summary={summary} />}
