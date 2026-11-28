@@ -234,6 +234,7 @@ def main():
         manual.get_by_label("字幕取得担当者として、全員に説明し同意を確認しました").check()
         button(manual, "担当者の確認を登録").click()
         button(manual, "会議を開始").click()
+        expect(manual.locator(".statuses").get_by_text("会議中")).to_be_visible()
         open_controls(manual)
         button(manual, "同意を撤回する").click()
         expect(manual.get_by_text("本人の同意　同意が必要")).to_be_visible()
