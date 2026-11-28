@@ -14,7 +14,7 @@ export type Capture = {
 };
 export type Room = {
   id: string; owner: string; creationHash: string; title: string; state: MeetingState; version: number; generation: number;
-  consentVersion: number; hostConsent: number; endedAt: number | null;
+  consentVersion: number; hostConsent: number; endedAt: number | null; startedAt?: number; activeSince?: number;
   members: Member[]; invite: { hash: string; expires: number };
   attempts: { count: number; until: number };
   capturer: string | null; explainedVersion: number;
@@ -25,6 +25,6 @@ export type Room = {
 };
 export type Ledger = {
   owner: string; expires: number; generation: number; requested: boolean; deleted: boolean;
-  attempts: number; nextAt: number;
+  attempts: number; nextAt: number; lease?: { id: string; until: number };
 };
 export type RequestIdentity = { credential: string; csrf?: string };

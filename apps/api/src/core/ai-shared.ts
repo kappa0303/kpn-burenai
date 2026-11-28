@@ -11,7 +11,7 @@ import { assertAiSize, foldSummary, publicOutput, readAi, validatedState } from 
 import type { Job, MeetingAi } from './ai-state';
 import { aiBudgetPolicy, budgetKey } from './lifecycle';
 import type { RequestIdentity, Room } from './models';
-import { aiKey, notify, roomKey, schema } from './rooms';
+import { aiKey, currentRoom, notify, roomKey, roomKeys, schema } from './rooms';
 import { digest, reject, token } from './security';
 import type { Store } from './store';
 
@@ -55,10 +55,20 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
           speakerDisplayName: line.speaker, observedAt: line.observedAt } };
       }
       const view = validatedState(state, lines);
-      if (action === 'agenda') return { value: { cursor, version: state.version, items: view.agenda } };
-      if (action === 'shared') return { value: { cursor, version: state.version, messages: view.messages } };
+      const agenda = view.agenda.map(({ id, title, status, version, topicIds, refs, conclusion, needsReview }) => ({
+        id, title, status, version, topicIds, needsReview,
+        conclusion: needsReview ? null : conclusion, refs: needsReview ? [] : refs
+      }));
+      if (action === 'agenda') return { value: { cursor, version: state.version, items: agenda } };
+      if (action === 'shared') return { value: { cursor, version: state.version, messages: view.messages.map(message => {
+        const job = state.jobs.find(job => job.id === message.id);
+        return { ...message, jobState: job?.state === 'running' && job.until <= now ? 'failed' : job?.state };
+      }) } };
       return { value: { cursor, version: state.version, title: room.title, currentTopicId: view.currentTopicId,
-        topics: view.topics, summary: view.summary, candidates: view.candidates, agenda: view.agenda,
+        topics: view.topics.map(topic => ({
+          ...topic, ...(topic.needsReview && { title: '要再確認の話題', summary: '', refs: [] }),
+          intervals: topic.intervals.map(interval => ({ ...interval, ...(interval.needsReview && { refs: [] }) }))
+        })), summary: view.summary, candidates: view.candidates.filter(item => !item.needsReview), agenda,
         gaps: gaps(room), processed: lines.filter(line => state.processed[evidenceKey(line.ref)] === line.hash)
           .map(line => line.ref) } };
     });
@@ -105,18 +115,24 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
     });
   }
 
-  async function execute(roomId: string, actor: RequestIdentity, mode: 'periodic' | 'support' | 'shared', raw?: unknown) {
+  async function execute(roomId: string, actor: RequestIdentity | undefined, mode: 'periodic' | 'support' | 'shared', raw?: unknown) {
     const support = mode === 'support' ? schema(meetingSupportInput, raw) : null;
     const question = mode === 'shared' ? schema(sharedQuestionInput, raw) : null;
     const purpose = support?.function ?? (question ? 'shared-chat' : 'summary');
     const fingerprint = digest(JSON.stringify([mode, support, question]));
-    const keys = keysFor(roomId, actor);
+    if (!actor && mode !== 'periodic') reject(401, 'unauthenticated');
+    const keys = actor ? keysFor(roomId, actor) : [...roomKeys(roomId), aiKey(roomId), budgetKey];
+    function accessFor(records: ReadonlyMap<string, unknown>, now: number) {
+      if (actor) return eligible(records, roomId, actor, now, true);
+      const current = currentRoom(records, roomId, now);
+      return { ...current, person: { id: current.room.owner, host: true, member: null } as const };
+    }
     type Dispatch = { input: MeetingSharedRequest; jobId: string; lines: CaptionLine[]; startedAt: number };
     type Immediate = { skipped: string } | { jobId: string; status: Job['state'] } |
       { status: 'complete'; answer: object; confirmed: object[] };
     const start = await store.transact<Dispatch | Immediate>(keys, records => {
       const now = clock();
-      const access = eligible(records, roomId, actor, now, true);
+      const access = accessFor(records, now);
       const { room, ledger, person } = access;
       if (mode === 'periodic' && !person.host) reject(403, 'forbidden');
       if (mode === 'periodic' && room.state !== 'active') return { value: { skipped: 'inactive' } };
@@ -124,7 +140,7 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
       const state = readAi(records.get(aiKey(roomId)));
       const budget = readBudget(records);
       const policy = aiBudgetPolicy(budget, now);
-      const window = Math.floor(now / 120_000);
+      const window = Math.floor((now - (room.activeSince ?? 0)) / 120_000);
       const requestId = support?.requestId ?? question?.requestId ?? `periodic-${room.generation}-${window}`;
       const jobId = digest(JSON.stringify([roomId, mode === 'periodic' ? mode : person.id, requestId]));
       const previous = state.jobs.find(job => job.id === jobId);
@@ -138,6 +154,8 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         capture.generation === room.generation && capture.lease > now && capture.expires > now)) {
         return { value: { skipped: 'capture-unavailable' } };
       }
+      if (mode === 'periodic' && !actor && room.activeSince !== undefined &&
+          now - room.activeSince < policy.periodicSeconds * 1000) return { value: { skipped: 'interval' } };
       if (mode === 'periodic' && state.lastPeriodic !== null && now - state.lastPeriodic < policy.periodicSeconds * 1000) {
         return { value: { skipped: 'interval' } };
       }
@@ -152,9 +170,9 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         const items = view.candidates.filter(item => !item.needsReview && kinds.includes(item.kind));
         return { value: { status: 'complete', answer: { scope: 'shared', requestId, items,
           certainty: items.length ? 'limited' : 'insufficient', topic: null },
-          confirmed: support.function === 'decisions' ? view.agenda.filter(item => item.status === 'confirmed') : [] } };
+          confirmed: support.function === 'decisions' ? view.agenda.filter(item => !item.needsReview && item.status === 'confirmed').map(({ conclusion }) => ({ conclusion })) : [] } };
       }
-      if (!policy.highLoadAllowed && support?.function === 'contradictions') reject(429, 'limit');
+      if (!policy.highLoadAllowed && support?.function === 'contradictions') reject(429, 'budget');
       if (state.jobs.some(job => job.state === 'running' && job.until > now) ||
           state.jobs.length >= 240 || state.jobs.filter(job => job.actorId === person.id &&
             job.until > now - 60_000 && job.purpose !== 'summary').length >= policy.maxPerMinute ||
@@ -192,7 +210,7 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
     const { input, jobId, lines, startedAt } = start;
 
     function verify(records: ReadonlyMap<string, unknown>, now: number) {
-      const current = eligible(records, roomId, actor, now, true);
+      const current = accessFor(records, now);
       checkVersion(current, input, now);
       if (mode === 'periodic' && !current.room.captures.some(capture =>
         capture.generation === input.generation && capture.lease > now && capture.expires > now)) reject(409, 'conflict');
@@ -207,7 +225,8 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         if (job?.state !== 'running') return { value: null };
         job.state = state;
         job.reason = reason;
-        return { value: null, writes: { [aiKey(roomId)]: meeting } };
+        const room = records.get(roomKey(roomId)) as Room | undefined;
+        return { value: null, writes: question && room ? sharedWrite(room, meeting) : { [aiKey(roomId)]: meeting } };
       });
     }
 
@@ -267,5 +286,5 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
   }
 
   return { read, edit, execute,
-    runPeriodic: (roomId: string, owner: RequestIdentity) => execute(roomId, owner, 'periodic') };
+    runPeriodic: (roomId: string, owner?: RequestIdentity) => execute(roomId, owner, 'periodic') };
 }

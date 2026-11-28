@@ -6,7 +6,7 @@ import { budgetKey, updateBudget } from './lifecycle';
 import type { Budget } from './lifecycle';
 import type { RequestIdentity } from './models';
 import { caller, currentRoom, roomKeys, sessionKey } from './rooms';
-import { reject } from './security';
+import { Refused, reject } from './security';
 import type { Store } from './store';
 
 export const aiTimeout = 8000;
@@ -34,9 +34,14 @@ export function active(eligibility: ReturnType<typeof eligible>, now: number) {
 
 export function reserveAi(budget: Budget, now: number, reservationId: string,
   purpose: 'support' | 'minutes', feature: string) {
-  return updateBudget(budget, billingMonth(() => now), {
-    id: reservationId, maximum: mockMaximum, purpose, rateVersion: `mock-p3-${feature}`
-  }).writes;
+  try {
+    return updateBudget(budget, billingMonth(() => now), {
+      id: reservationId, maximum: mockMaximum, purpose, rateVersion: `mock-p3-${feature}`
+    }).writes;
+  } catch (error) {
+    if (error instanceof Refused && error.status === 429) reject(429, 'budget');
+    throw error;
+  }
 }
 
 export async function settleAi(store: Store, clock: Clock, reservationId: string,

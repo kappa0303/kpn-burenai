@@ -2,6 +2,7 @@ import { assertLocalEnvironment, local } from '../local-config';
 
 export type Mutation<T> = { value: T; writes?: Record<string, object | null> };
 export interface Store {
+  listLedgers?(cursor?: string): Promise<{ ids: string[]; cursor?: string }>;
   transact<T>(keys: string[], run: (records: ReadonlyMap<string, unknown>) => Mutation<T>): Promise<T>;
 }
 
@@ -9,6 +10,11 @@ export function memoryStore(): Store {
   const records = new Map<string, unknown>();
   let tail: Promise<unknown> = Promise.resolve();
   return {
+    async listLedgers(cursor) {
+      const ids = [...records.keys()].filter(key => key.startsWith('ledgers/')).map(key => key.slice(8))
+        .sort().filter(id => !cursor || id > cursor).slice(0, 50);
+      return { ids, cursor: ids.length === 50 ? ids.at(-1) : undefined };
+    },
     transact(keys, run) {
       const result = tail.then(() => {
         const { value, writes } = run(new Map(keys.map(key => [key, structuredClone(records.get(key))])));
@@ -49,6 +55,17 @@ async function rpc(operation: string, body: object) {
 export function firestoreStore(): Store {
   assertLocalEnvironment(process.env);
   return {
+    async listLedgers(cursor) {
+      const query = new URLSearchParams({ pageSize: '50' });
+      query.set('mask.fieldPaths', 'placeholder');
+      if (cursor) query.set('pageToken', cursor);
+      const response = await fetch(`http://${local.firestoreHost}/v1/${database}/ledgers?${query}`, {
+        redirect: 'error', signal: AbortSignal.timeout(5000), headers: { Authorization: 'Bearer owner' }
+      });
+      if (!response.ok) throw new StorageError(false);
+      const page = await response.json() as { documents?: FirestoreDocument[]; nextPageToken?: string };
+      return { ids: (page.documents ?? []).map(doc => doc.name.split('/').at(-1)!), cursor: page.nextPageToken };
+    },
     async transact<T>(keys: string[], run: (records: ReadonlyMap<string, unknown>) => Mutation<T>) {
       for (let attempt = 0; attempt < 5; attempt++) {
         let transaction: string | undefined;

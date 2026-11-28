@@ -2,7 +2,7 @@ name: MVP foundation
 on:
   pull_request:
   push:
-    branches: [main, feature/mvp-p0-foundation, feature/mvp-p1-core, feature/mvp-p3-ai]
+    branches: [main, feature/mvp-p0-foundation, feature/mvp-p1-core, feature/mvp-p3-ai, feature/mvp-p4-integration]
 permissions:
   contents: read
 jobs:
@@ -37,3 +37,30 @@ jobs:
           java-version: '21'
       - run: npm ci --ignore-scripts
       - run: npm run test:emulator
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --ignore-scripts
+      - run: pip install playwright==1.58.0 && python -m playwright install --with-deps chromium
+      - name: Run connected Chromium scenario
+        run: |
+          export KPN_CHROMIUM="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path)')"
+          node --import tsx tests/ui/server.ts &
+          api_pid=$!
+          node node_modules/vite/bin/vite.js apps/web --host 127.0.0.1 --strictPort &
+          web_pid=$!
+          trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:5173/api/health >/dev/null; then break; fi
+            sleep 1
+          done
+          python tests/ui/meeting.py
