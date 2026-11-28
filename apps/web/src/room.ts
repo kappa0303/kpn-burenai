@@ -7,7 +7,7 @@ export type Summary = {
   generation: number; consentVersion: number; explained: boolean; allConsented: boolean;
   myConsent: boolean; capturing: boolean; cursor: string;
 };
-export type Status = { participation: 'waiting' } | (Summary & (
+export type Status = { participation: 'waiting' } | (Summary & { captureStatus?: { designated: boolean; claimed: boolean; leaseUntil: number | null; lastReceiptSeq: number | null } } & (
   { participation: 'host'; capturerId: string | null; members: Member[] } |
   { participation: 'approved'; memberId: string }
 ));

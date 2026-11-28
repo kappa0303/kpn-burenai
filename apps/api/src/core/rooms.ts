@@ -99,7 +99,7 @@ const operation = z.strictObject({ opId: id, expectedVersion: positive, data: z.
 const inviteToken = (identity: RequestIdentity, roomId: string, opId: string) =>
   mac(identity.credential, `invite:${roomId}:${opId}`).slice(0, 32);
 
-export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAccount, privateSaveMs = 300_000) {
+export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAccount, privateSaveMs = 300_000, renewConsentOnPause = false) {
   async function login(raw: unknown) {
     const input = schema(z.strictObject({ email: z.email().max(120), password: text(200) }), raw);
     const principal = await verifyAccount(input.email, input.password);
@@ -225,7 +225,14 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
         return { value: { ...summary, captions: room.captures.flatMap(capture =>
           Object.values(capture.events).map(event => event.latest)) } };
       }
+      const designated = actor.id === room.capturer;
+      const capture = actor.host || designated ? room.captures.find(item => item.generation === room.generation) : undefined;
+      const receiptSeq = capture ? Object.keys(capture.receipts).reduce((max, seq) => Math.max(max, Number(seq)), 0) : 0;
       return { value: { ...summary, participation: actor.host ? 'host' : 'approved',
+        ...(actor.host || designated ? { captureStatus: {
+          designated, claimed: Boolean(capture), leaseUntil: summary.capturing ? capture?.lease ?? null : null,
+          lastReceiptSeq: receiptSeq || null
+        } } : {}),
         ...(actor.host ? { capturerId: room.capturer, members: room.members.map(member => ({
           id: member.id, name: member.name, status: member.status,
           consentConfirmed: member.consent === room.consentVersion && now < member.expires
@@ -320,7 +327,8 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
             ledger.generation = ++room.generation;
           } else if (transition === 'pause') {
             if (room.state !== 'active') reject(409, 'conflict');
-            stopCapture(room);
+            if (renewConsentOnPause) invalidateConsent(room);
+            else stopCapture(room);
           } else {
             stopCapture(room);
             room.state = 'ended';

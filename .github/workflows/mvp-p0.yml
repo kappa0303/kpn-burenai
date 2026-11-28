@@ -2,7 +2,7 @@ name: MVP foundation
 on:
   pull_request:
   push:
-    branches: [main, feature/mvp-p0-foundation, feature/mvp-p1-core, feature/mvp-p3-ai, feature/mvp-p4-integration]
+    branches: [main, feature/mvp-p0-foundation, feature/mvp-p1-core, feature/mvp-p3-ai, feature/mvp-p4-integration, feature/mvp-p5a-extension]
 permissions:
   contents: read
 jobs:
@@ -39,7 +39,7 @@ jobs:
       - run: npm run test:emulator
   browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -64,3 +64,12 @@ jobs:
             sleep 1
           done
           python tests/ui/meeting.py
+          kill "$api_pid"
+          wait "$api_pid" || true
+          KPN_P5A_SYNTHETIC_EXTENSION=1 node --import tsx tests/ui/server.ts &
+          api_pid=$!
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:8787/api/health; then break; fi
+            sleep 1
+          done
+          python tests/ui/extension.py

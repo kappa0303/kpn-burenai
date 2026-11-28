@@ -10,6 +10,7 @@ type Commands = {
   reconnect: () => void;
   refresh: () => void;
   csrf: () => string;
+  pair: (key: string) => Promise<{ code: string; generation: number; consentVersion: number } | undefined>;
 };
 
 export function useRoom(session: Session, close: () => void) {
@@ -106,7 +107,16 @@ export function useRoom(session: Session, close: () => void) {
       wake();
     }
     function visibility() { if (!document.hidden) resume(); else if (!running) schedule(); }
+    let pairResult: { code: string; generation: number; consentVersion: number } | undefined;
     commands.current = {
+      async pair(key) {
+        if (current.busy) return;
+        pairResult = undefined;
+        const ok = await commands.current?.act('pair', { key });
+        const result = pairResult;
+        pairResult = undefined;
+        return ok && !signal.aborted ? result : undefined;
+      },
       refresh: wake,
       csrf: () => csrf,
       reconnect() {
@@ -130,9 +140,12 @@ export function useRoom(session: Session, close: () => void) {
             await api('/auth/logout', { body: {}, csrf, signal });
           } else {
             if (version === undefined) return false;
-            const result = await api<{ code?: string }>(path + '/' + action, {
+            const result = await api<{ code?: string; generation: number; consentVersion: number }>(path + '/' + action, {
               body: { data, opId: crypto.randomUUID(), expectedVersion: version }, csrf, signal
             });
+            if (action === 'pair' && !signal.aborted && result.code) pairResult = {
+              code: result.code, generation: result.generation, consentVersion: result.consentVersion
+            };
             if (action === 'invite' && !signal.aborted) setInvite(result.code);
           }
           if (action === 'logout' || action === 'leave') {
@@ -169,7 +182,7 @@ export function useRoom(session: Session, close: () => void) {
     };
   }, [session, close]);
 
-  return { ...view, invite, act: (action: string, data?: object) => commands.current?.act(action, data),
+  return { ...view, invite, pair: (key: string) => commands.current?.pair(key), act: (action: string, data?: object) => commands.current?.act(action, data),
     reconnect: () => commands.current?.reconnect(),
     refresh: () => commands.current?.refresh(),
     csrf: () => commands.current?.csrf() ?? session.csrf };

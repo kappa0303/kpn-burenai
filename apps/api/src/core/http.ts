@@ -11,7 +11,7 @@ import { captionService } from './captions';
 import { lifecycleService } from './lifecycle';
 import { minutesService } from './minutes';
 import type { Ledger, Room, RequestIdentity } from './models';
-import { roomService, schema, roomKeys, ledgerKey, roomKey, notify, stopCapture } from './rooms';
+import { roomService, schema, roomKeys, ledgerKey, roomKey, notify, stopCapture, invalidateConsent } from './rooms';
 import { emulatorAccount, Refused, reject } from './security';
 import type { VerifyAccount } from './security';
 import type { Store } from './store';
@@ -68,9 +68,14 @@ function send(response: ServerResponse, status: number, data: object) {
   response.end(JSON.stringify(data));
 }
 
-export function coreServer(store: Store, { clock = Date.now, account = emulatorAccount, log = safeLog, autoMaintenance = true, privateSaveMs = 300_000 }:
-  { clock?: Clock; account?: VerifyAccount; log?: SafeLogger; autoMaintenance?: boolean; privateSaveMs?: number } = {}) {
-  const rooms = roomService(store, clock, account, privateSaveMs);
+export function coreServer(store: Store, {
+  clock = Date.now, account = emulatorAccount, log = safeLog, autoMaintenance = true, privateSaveMs = 300_000,
+  syntheticExtension = false
+}: {
+  clock?: Clock; account?: VerifyAccount; log?: SafeLogger; autoMaintenance?: boolean; privateSaveMs?: number;
+  syntheticExtension?: boolean;
+} = {}) {
+  const rooms = roomService(store, clock, account, privateSaveMs, syntheticExtension);
   const captions = captionService(store, clock);
   const lifecycle = lifecycleService(store, clock);
   const privateAi = privateMeetingAi(store, clock);
@@ -103,7 +108,8 @@ export function coreServer(store: Store, { clock = Date.now, account = emulatorA
                 room.activeSince !== undefined && now - room.activeSince >= 60 * 60_000 && !currentCapture ||
                 latest !== undefined && now - latest >= 60 * 60_000 ||
                 room.startedAt !== undefined && now - room.startedAt >= 4 * 60 * 60_000) {
-              stopCapture(room);
+              if (syntheticExtension) invalidateConsent(room);
+              else stopCapture(room);
               room.version++;
               notify(room);
               return { value: 'none', writes: { [roomKey(roomId)]: room } };
@@ -129,7 +135,7 @@ export function coreServer(store: Store, { clock = Date.now, account = emulatorA
     const path = url.pathname;
     if (request.method === 'GET' && target === '/api/health') {
       log('health');
-      return { status: 'ok', mode: 'local', ai: 'mock' };
+      return { status: 'ok', mode: 'local', ai: 'mock', ...(syntheticExtension && { extension: 'synthetic-p5a' }) };
     }
     const room = /^\/api\/rooms\/([A-Za-z0-9_-]{1,128})\/([a-z-]+)$/.exec(path);
     const capture = /^\/api\/capture\/([A-Za-z0-9_-]{1,128})\/(claim|lease|rotate|batch)$/.exec(path);
@@ -154,7 +160,10 @@ export function coreServer(store: Store, { clock = Date.now, account = emulatorA
       return reject(404, 'not-found');
     }
     if (request.method !== 'POST' || url.search || path !== target) reject(404, 'not-found');
-    if (capture ? request.headers.origin !== undefined || request.headers.cookie !== undefined :
+    const extensionOrigin = syntheticExtension && request.socket.localAddress === '127.0.0.1' &&
+      request.socket.remoteAddress === '127.0.0.1' &&
+      /^chrome-extension:\/\/[a-p]{32}$/.test(request.headers.origin ?? '');
+    if (capture ? (request.headers.origin !== undefined && !extensionOrigin) || request.headers.cookie !== undefined :
         request.headers.origin !== origin) reject(403, 'forbidden');
     const limited = path === '/api/auth/login' ? 'login' : path === '/api/join' ? 'join' : capture ? 'capture' : 'write';
     const now = clock();

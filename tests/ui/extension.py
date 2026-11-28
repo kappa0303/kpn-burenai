@@ -1,0 +1,136 @@
+"""Chromium MV3 acceptance test using the real extension and loopback Phase 4 API."""
+import os
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+from urllib.parse import parse_qs, urlparse
+
+from playwright.sync_api import expect, sync_playwright
+from meeting import BASE_URL, PASSWORD, button, create_room, open_controls
+
+
+def explain(page):
+    open_controls(page)
+    page.get_by_label("字幕取得担当者として、全員に説明し同意を確認しました").check()
+    button(page, "担当者の確認を登録").click()
+    expect(page.get_by_text("担当者による説明確認　確認済み")).to_be_visible()
+
+
+def pair(ext, host, room, generation, consent):
+    button(ext, "公開鍵を生成").click()
+    key = ext.get_by_label("主催者に渡す公開鍵")
+    expect(key).not_to_have_value("")
+    open_controls(host)
+    host.get_by_label("指定担当者の公開鍵").fill(key.input_value())
+    button(host, "ペアコードを発行").click()
+    code = host.get_by_label("指定担当者に渡すペアコード")
+    expect(code).not_to_have_value("")
+    ext.get_by_label("会議 ID", exact=True).fill(room)
+    ext.get_by_label("取得世代", exact=True).fill(str(generation))
+    ext.get_by_label("同意版", exact=True).fill(str(consent))
+    ext.get_by_label("ペアコード", exact=True).fill(code.input_value())
+    button(ext, "ペアリング").click()
+    expect(ext.locator("#status")).to_contain_text("接続済み")
+    ext.get_by_label("Web の会議・同意版と固定接続先を確認した").check()
+    button(ext, "合成字幕を開始").click()
+    expect(ext.locator("#status")).to_contain_text("同意版確認済み")
+
+
+def main():
+    path = Path(__file__).resolve().parents[2] / "prototypes/w01-p/extension"
+    with sync_playwright() as pw, TemporaryDirectory() as profile:
+        context = pw.chromium.launch_persistent_context(
+            profile, executable_path=os.environ.get("KPN_CHROMIUM", pw.chromium.executable_path),
+            ignore_default_args=["--disable-extensions"],
+            args=["--no-sandbox", f"--disable-extensions-except={path}", f"--load-extension={path}"],
+        )
+        browser = pw.chromium.launch(executable_path=os.environ.get("KPN_CHROMIUM", pw.chromium.executable_path),
+                                     args=["--no-sandbox"])
+        try:
+            worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
+            ext = context.new_page()
+            ext.goto(worker.url.rsplit("/", 1)[0] + "/synthetic.html")
+            expect(ext.locator("#version")).to_have_text("v0.5.0")
+            host = context.new_page()
+            link, code = create_room(host, "Phase 5A 合成接続")
+            room = parse_qs(urlparse(link).query)["room"][0]
+            guests = [browser.new_page() for _ in range(2)]
+            for index, guest in enumerate(guests, 1):
+                guest.goto(link)
+                guest.get_by_label("参加コード").fill(code)
+                guest.get_by_label("表示名").fill(f"合成参加者 {index}")
+                guest.get_by_label("説明を確認し、参加に同意します").check()
+                button(guest, "参加を申請").click()
+                expect(guest.get_by_role("heading", name="主催者の承認待ち")).to_be_visible()
+                button(host, "承認").click()
+                expect(guest.get_by_role("heading", name="Phase 5A 合成接続")).to_be_visible()
+
+            host.get_by_label("担当者を選ぶ").select_option(label="合成参加者 1")
+            button(host, "担当者を指定").click()
+            expect(host.get_by_text("現在の担当者　合成参加者 1")).to_be_visible()
+            for page in [host, *guests]:
+                button(page, "本人として同意する").click()
+                expect(page.get_by_text("本人の同意　同意済み")).to_be_visible()
+            explain(guests[0])
+            button(host, "会議を開始").click()
+            expect(host.locator(".statuses").get_by_text("会議中")).to_be_visible()
+            state_path = BASE_URL + f"api/rooms/{room}/status"
+            first = context.request.get(state_path).json()
+            pair(ext, host, room, first["generation"], first["consentVersion"])
+            expect(ext.locator("#metrics")).to_contain_text("永続ACK 102", timeout=75_000)
+            expect(host.get_by_text("サーバー保存済みの最大連番 102", exact=False)).to_be_visible()
+            guest = guests[1]
+            expect(guest.get_by_role("heading", name="Phase 5A 合成字幕接続")).to_have_count(1)
+            expect(guest.get_by_label("指定担当者に渡すペアコード")).to_have_count(0)
+            with guest.expect_response(lambda response: "/sync?after=" in response.url) as received:
+                guest.bring_to_front()
+            assert received.value.ok
+            guest.get_by_text("Phase 1 の字幕を確認", exact=False).click()
+            expect(guest.get_by_text("訂正します。合成会議の会場は第二会議室です。")).to_be_visible()
+            button(guest, "支援").click()
+            button(guest, "ここまでの整理").click()
+            expect(guest.get_by_text("AI Mock", exact=False).first).to_be_visible()
+
+            button(guest, "会議").click()
+            expect(guest.locator("#timeline article").first).to_be_visible(timeout=95_000)
+
+            open_controls(host)
+            button(host, "一時停止").click()
+            expect(ext.locator("#status")).to_contain_text("停止中", timeout=18_000)
+            open_controls(guest)
+            expect(guest.get_by_text("本人の同意　同意が必要")).to_be_visible()
+            for page in [host, *guests]:
+                open_controls(page)
+                button(page, "本人として同意する").click()
+                expect(page.get_by_text("本人の同意　同意済み")).to_be_visible()
+            explain(guests[0])
+            button(host, "会議を再開").click()
+            expect(host.locator(".statuses").get_by_text("会議中")).to_be_visible()
+            second = context.request.get(state_path).json()
+            assert second["generation"] > first["generation"]
+            pair(ext, host, room, second["generation"], second["consentVersion"])
+            expect(ext.locator("#metrics")).to_contain_text(re.compile(r"永続ACK [1-9]"), timeout=18_000)
+            button(host, "会議を終了").click()
+            button(host, "確認して実行").click()
+            expect(host.get_by_text("下書き・確認待ち", exact=True)).to_be_visible(timeout=20_000)
+            expect(ext.locator("#status")).to_contain_text("停止中", timeout=18_000)
+
+            open_controls(host)
+            button(host, "データの削除を要求").click()
+            button(host, "確認して実行").click()
+            expect(host.get_by_role("heading", name="会議は利用できません")).to_be_visible()
+            operator = browser.new_context()
+            login = operator.request.post(BASE_URL + "api/auth/login", headers={"Origin": BASE_URL.rstrip("/")},
+                                          data={"email": "operator@example.invalid", "password": PASSWORD})
+            assert login.ok
+            result = operator.request.post(BASE_URL + f"api/admin/deletion/{room}",
+                headers={"Origin": BASE_URL.rstrip("/"), "X-CSRF-Token": login.json()["csrf"]}, data={})
+            assert result.ok and result.json()["deleted"]
+            print("Chromium MV3 synthetic capture, ACK, participant sync, stop, re-pair, minutes and deletion passed")
+        finally:
+            browser.close()
+            context.close()
+
+
+if __name__ == "__main__":
+    main()

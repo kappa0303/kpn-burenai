@@ -1,4 +1,4 @@
-// Runs in Chrome's isolated world. The processor never reads the DOM.
+// Shared by the isolated Meet content script and the service worker's bundled fixture.
 (() => {
   const encoder = new TextEncoder();
   const maxRows = 6000;
@@ -8,10 +8,11 @@
 
   class Captions {
     constructor({ now = () => new Date().toISOString(), monotonic = () => performance.now(),
-      id = () => crypto.randomUUID() } = {}) {
+      id = () => crypto.randomUUID(), onEvent } = {}) {
       this.now = now;
       this.monotonic = monotonic;
       this.id = id;
+      this.onEvent = onEvent;
       this.meetingId = id();
       this.entries = [];
       this.retainedBytes = 0;
@@ -60,6 +61,7 @@
         state, finalReason, revision: entry.revision + 1, seq: ++this.seq, capturedAt: this.now()
       });
       this.diagnostics.updates++;
+      this.onEvent?.({ ...entry });
       this.log(code);
     }
 

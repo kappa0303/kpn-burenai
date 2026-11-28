@@ -72,11 +72,12 @@ function renderList(list, values) {
 
 function render(next) {
   const newFailure = next?.issue && (next.issue !== state?.issue || next.failureSerial !== state?.failureSerial);
-  if ((state?.active && !next?.active) || newFailure) consent.checked = false;
+  if (next?.active) consent.checked = true;
+  else if (state?.active || newFailure) consent.checked = false;
   connectionLost = false;
   state = next;
   get('status').textContent = !supported ? 'Meet 会議のタブで開いてください。' :
-    next?.active ? '取得中' : next?.issue ? '異常を検出して停止' : '待機・停止中';
+    next?.active ? '取得中・同意確認済み' : next?.issue ? '異常を検出して停止' : '待機・停止中';
   get('recent').textContent = `直近20件（全 ${next?.count ?? 0} 件）`;
   const details = next?.diagnostics;
   get('metrics').textContent = details ?
@@ -141,7 +142,6 @@ async function bindDocument() {
 
 async function run(command) {
   if (busy || !supported || (command === 'start' && start.disabled)) return;
-  if (command === 'start') consent.checked = false;
   busy = true;
   actionVersion++;
   controls();
