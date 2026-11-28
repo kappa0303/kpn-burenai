@@ -291,7 +291,8 @@ export function budgetService(store: Store, clock: Clock) {
         const registered = records.get(settingsKey(candidate.version)) as typeof settings | undefined;
         const before = current ?? header();
         if (registered && JSON.stringify(registered) === JSON.stringify(settings)) return { value: candidate };
-        if (registered || before.settings.version !== settings.expectedVersion || candidate.version === before.settings.version) {
+        if (registered || candidate.version === initialBudgetSettings.version || before.settings.version !== settings.expectedVersion ||
+            candidate.version === before.settings.version) {
           reject(409, 'conflict');
         }
         return { value: candidate, writes: {

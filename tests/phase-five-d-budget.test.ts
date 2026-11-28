@@ -312,6 +312,9 @@ test('new budget settings are versioned and admitted work keeps its original rat
   await f.lifecycle.budget(f.operator, 'settings', command);
   await f.lifecycle.budget(f.operator, 'settings', command);
   await assert.rejects(f.lifecycle.budget(f.operator, 'settings', { ...command, settings: { ...command.settings, stopAt: 490 * yen } }), { status: 409 });
+  await assert.rejects(f.lifecycle.budget(f.operator, 'settings', {
+    expectedVersion: command.settings.version, settings: { ...command.settings, version: initialBudgetSettings.version }
+  }), { status: 409 });
   await f.prepare();
   let reserved = '';
   const mock = meetingPrivateMock();
