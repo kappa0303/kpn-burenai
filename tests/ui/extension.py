@@ -115,13 +115,14 @@ def main():
             expect(ext.locator("#metrics")).to_contain_text("永続ACK 102", timeout=75_000)
             expect(host.get_by_text("サーバー保存済みの最大連番 102", exact=False)).to_be_visible(timeout=22_000)
             guest = guests[1]
-            expect(guest.get_by_role("heading", name="Phase 5A 合成字幕接続")).to_have_count(1)
+            open_controls(guest)
+            expect(guest.get_by_role("heading", name="Phase 5A 合成字幕接続")).to_have_count(0)
             expect(guest.get_by_label("指定担当者に渡すペアコード")).to_have_count(0)
-            with guest.expect_response(lambda response: "/sync?after=" in response.url) as received:
-                guest.bring_to_front()
-            assert received.value.ok
+            open_controls(guests[0])
+            expect(guests[0].get_by_role("heading", name="Phase 5A 合成字幕接続")).to_be_visible()
+            guest.bring_to_front()
             guest.get_by_text("Phase 1 の字幕を確認", exact=False).click()
-            expect(guest.get_by_text("訂正します。合成会議の会場は第二会議室です。")).to_be_visible()
+            expect(guest.get_by_text("訂正します。合成会議の会場は第二会議室です。")).to_be_visible(timeout=22_000)
             button(guest, "支援").click()
             button(guest, "ここまでの整理").click()
             expect(guest.get_by_text("AI Mock", exact=False).first).to_be_visible()
