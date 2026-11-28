@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Meet 字幕検証 / Phase 5A 合成接続",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "minimum_chrome_version": "137",
   "description": "Meet 字幕のローカル検証と、固定ループバックへの合成字幕接続。",
   "permissions": [

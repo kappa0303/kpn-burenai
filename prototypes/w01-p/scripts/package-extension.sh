@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 project=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-output=${1:-"$project/dist/w01-p-extension-0.5.0.zip"}
+output=${1:-"$project/dist/w01-p-extension-0.5.1.zip"}
 mkdir -p -- "$(dirname -- "$output")"
 output="$(cd -- "$(dirname -- "$output")" && pwd)/$(basename -- "$output")"
 stage=$(mktemp -d)
@@ -24,7 +24,7 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
     }
     assert set(archive.namelist()) == files and len(archive.namelist()) == len(files)
     manifest = json.loads(archive.read("manifest.json"))
-    assert manifest["manifest_version"] == 3 and manifest["version"] == "0.5.0"
+    assert manifest["manifest_version"] == 3 and manifest["version"] == "0.5.1"
     assert manifest["action"]["default_popup"] == "popup.html"
     assert manifest["background"] == {"service_worker": "background.js", "type": "module"}
     assert manifest["permissions"] == ["activeTab", "scripting"]

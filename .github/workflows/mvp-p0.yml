@@ -64,12 +64,29 @@ jobs:
             sleep 1
           done
           python tests/ui/meeting.py
-          kill "$api_pid"
-          wait "$api_pid" || true
-          KPN_P5A_SYNTHETIC_EXTENSION=1 node --import tsx tests/ui/server.ts &
-          api_pid=$!
-          for attempt in {1..30}; do
-            if curl -fsS http://127.0.0.1:8787/api/health; then break; fi
-            sleep 1
-          done
-          python tests/ui/extension.py
+      - name: Run Chromium MV3 with the memory store
+        run: |
+          tests/ui/run-extension.sh memory --participants 3
+          tests/ui/run-extension.sh memory --participants 4
+  browser-firestore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --ignore-scripts
+      - run: pip install playwright==1.58.0 && python -m playwright install --with-deps chromium
+      - name: Run Chromium MV3 with Auth and Firestore Emulator
+        run: |
+          tests/ui/run-extension.sh firestore --participants 3
+          tests/ui/run-extension.sh firestore --participants 4

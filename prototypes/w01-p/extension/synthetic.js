@@ -111,7 +111,8 @@ get('pair').addEventListener('click', () => {
 });
 get('confirmed').addEventListener('change', () => render(diagnostics));
 get('start').addEventListener('click', () => void run('start', {
-  confirmed: get('confirmed').checked, participants: Number(get('participants').value)
+  confirmed: get('confirmed').checked, participants: Number(get('participants').value),
+  endurance: get('endurance').checked
 }));
 get('stop').addEventListener('click', () => void run('stop'));
 get('save').addEventListener('click', () => {

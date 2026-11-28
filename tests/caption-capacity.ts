@@ -251,6 +251,7 @@ export async function captionCapacity(base: Store, kind: string, size: number, c
   context.diagnostic(JSON.stringify({ kind, participants: size, syntheticMinutes: 120, accepted, revisions: accepted,
     durableAcks: accepted, savedHeads, unintendedMissing: 0, unintendedDuplicates: 0, duplicateAcks, summaries, maximumJsonBytes: maximum, meetingJsonBytes: meetingBytes,
     ...counts, deletes: counts.deletes - deleteCount, syncBytes, deletionMs,
-    batchP50ms: percentile(latencies, .5), batchP95ms: percentile(latencies, .95),
-    indexedAiContextP95ms: percentile(contextReads, .95), periodicP95ms: percentile(summaryLatencies, .95) }));
+    batchP50ms: percentile(latencies, .5), batchP95ms: percentile(latencies, .95), batchMaxMs: percentile(latencies, 1),
+    indexedAiContextP50ms: percentile(contextReads, .5), indexedAiContextP95ms: percentile(contextReads, .95),
+    indexedAiContextMaxMs: percentile(contextReads, 1), periodicP95ms: percentile(summaryLatencies, .95) }));
 }

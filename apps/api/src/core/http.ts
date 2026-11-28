@@ -49,7 +49,9 @@ function readJson(request: IncomingMessage) {
     request.once('end', () => {
       if (size > maxBody) return;
       try {
-        const raw = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+        // Keep an initial BOM in the decoded text so JSON parsing rejects it.
+        // A successful UTF-8 decode must round-trip the signed request bytes.
+        const raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
         resolve({ raw, data: JSON.parse(raw) as unknown });
       } catch {
         fail(new Refused(400, 'invalid-input'));

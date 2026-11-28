@@ -4,10 +4,10 @@
 
 ## 1｜Chrome に追加する
 
-1. GitHub にログインし、Phase 5A ドラフトPRのチェックから最新の成功した **W01-P synthetic tests** を開きます。実行結果の **Artifacts** にある **w01-p-extension-0.5.0** をダウンロードします。Artifact の公開範囲はリポジトリのアクセス権に従います。
-2. ダウンロードした ZIP を展開します。中に `w01-p-extension-0.5.0.zip` があれば、それも展開します。最後に `manifest.json` が見えるフォルダを残します。
+1. GitHub にログインし、Phase 5A ドラフトPRのチェックから最新の成功した **W01-P synthetic tests** を開きます。実行結果の **Artifacts** にある **w01-p-extension-0.5.1** をダウンロードします。Artifact の公開範囲はリポジトリのアクセス権に従います。
+2. ダウンロードした ZIP を展開します。中に `w01-p-extension-0.5.1.zip` があれば、それも展開します。最後に `manifest.json` が見えるフォルダを残します。
 3. Chrome 137 以降の検証専用プロファイルを開き、アドレス欄に `chrome://extensions` と入力します。右上の「デベロッパー モード」をオンにします。
-4. 「パッケージ化されていない拡張機能を読み込む」を押し、`manifest.json` が入っているフォルダを選びます。「Meet 字幕検証 / Phase 5A 合成接続」バージョン **0.5.0** が表示されたら、ツールバーのパズル形アイコンからピン留めします。以前の版を置き換えた場合は、旧版を無効にし、Meet タブを一度読み込み直します。
+4. 「パッケージ化されていない拡張機能を読み込む」を押し、`manifest.json` が入っているフォルダを選びます。「Meet 字幕検証 / Phase 5A 合成接続」バージョン **0.5.1** が表示されたら、ツールバーのパズル形アイコンからピン留めします。以前の版を置き換えた場合は、旧版を無効にし、Meet タブを一度読み込み直します。
 
 Artifact が見つからない場合は、開発者が次の方法で生成してください。
 
@@ -16,7 +16,7 @@ cd prototypes/w01-p
 ./scripts/package-extension.sh
 ```
 
-Bash、Python 3、`zip`、`unzip` が必要です。`dist/w01-p-extension-0.5.0.zip` に拡張本体の10ファイルが入ります。Chrome Web Store への登録は不要です。
+Bash、Python 3、`zip`、`unzip` が必要です。`dist/w01-p-extension-0.5.1.zip` に拡張本体の10ファイルが入ります。Chrome Web Store への登録は不要です。
 
 ## 2｜Meetをローカル検証する
 

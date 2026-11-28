@@ -1,8 +1,14 @@
-"""Chromium MV3 acceptance test using the real extension and loopback Phase 4 API."""
+"""Chromium MV3 acceptance and optional real-time synthetic endurance."""
+from argparse import ArgumentParser
+from collections import Counter
+import json
+import math
 import os
 from pathlib import Path
 import re
+import subprocess
 from tempfile import TemporaryDirectory
+from time import monotonic, time
 from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import expect, sync_playwright
@@ -42,7 +48,7 @@ def explain(page):
     expect(page.get_by_text("担当者による説明確認　確認済み")).to_be_visible(timeout=15_000)
 
 
-def pair(ext, host, room, generation, consent):
+def pair(ext, host, room, generation, consent, participants, endurance=False):
     button(ext, "公開鍵を生成").click()
     key = ext.get_by_label("主催者に渡す公開鍵")
     expect(key).not_to_have_value("")
@@ -58,11 +64,74 @@ def pair(ext, host, room, generation, consent):
     button(ext, "ペアリング").click()
     expect(ext.locator("#status")).to_contain_text("接続済み")
     ext.get_by_label("Web の会議・同意版と固定接続先を確認した").check()
+    ext.locator("#participants").select_option(str(participants))
+    ext.locator("#endurance").set_checked(endurance)
     button(ext, "合成字幕を開始").click()
     expect(ext.locator("#status")).to_contain_text("同意版確認済み")
 
 
+def diagnostics(ext):
+    return ext.evaluate("chrome.runtime.sendMessage({command: 'status'})")
+
+
+def stats(values):
+    values = sorted(values)
+    if not values:
+        return None
+    return {name: round(values[math.ceil(len(values) * fraction) - 1], 2)
+            for name, fraction in (("p50", .5), ("p95", .95), ("max", 1))}
+
+
+def http_metrics(after_ms=0):
+    path = os.environ.get("KPN_UI_TELEMETRY")
+    if not path:
+        return {}
+    rows = [json.loads(line) for line in Path(path).read_text().splitlines()]
+    rows = [row for row in rows if row["at"] >= after_ms]
+    return {
+        "operations": dict(Counter(f'{r["method"]} {r["action"]} {r["status"]}' for r in rows)),
+        "serverBatchMs": stats(r["ms"] for r in rows if r["action"] == "batch" and r["method"] == "POST" and r["status"] == 200),
+        "syncResponseBytes": stats(r["bytes"] for r in rows if r["action"] in {"sync", "snapshot"} and r["status"] == 200),
+        "droppedCommittedAck": sum(row["dropped"] for row in rows),
+    }
+
+
+def process_sample():
+    """Sample aggregate browser/driver and API memory and cumulative CPU on Linux."""
+    if os.name != "posix":
+        return {}
+    output = subprocess.check_output(["ps", "-o", "pid=,ppid=,rss=,cputimes=", "-e"], text=True)
+    rows = [[int(item) for item in line.split()] for line in output.splitlines()]
+    family = {os.getpid()}
+    while True:
+        members = {pid for pid, parent, _, _ in rows if parent in family}
+        if members <= family:
+            break
+        family |= members
+    api_pid = int(os.environ.get("KPN_UI_API_PID", "0"))
+    return {name: {"rssKiB": sum(row[2] for row in subset), "cpuSeconds": sum(row[3] for row in subset)}
+            for name, subset in (("browserAndDriver", [r for r in rows if r[0] in family]),
+                                 ("api", [r for r in rows if r[0] == api_pid]))}
+
+
+def report(ext, started, participants, label, **extra):
+    result = diagnostics(ext)
+    buckets = result.pop("ackLatencyBuckets250ms", {})
+    for name, counts in buckets.items():
+        result[f"{name}AckMsBucketUpper"] = stats(i * 250 for i, count in enumerate(counts) for _ in range(count))
+    print(json.dumps({"backend": os.environ.get("KPN_UI_STORE", "memory"), "participants": participants,
+                      "stage": label, "elapsedSeconds": round(monotonic() - started, 2),
+                      "worker": result, "process": process_sample(), **extra}, ensure_ascii=False), flush=True)
+    return result
+
+
 def main():
+    parser = ArgumentParser()
+    parser.add_argument("--participants", type=int, choices=(3, 4), default=3)
+    parser.add_argument("--endurance", action="store_true")
+    args = parser.parse_args()
+    participants = args.participants
+    expected = 102 if participants == 3 else 104
     path = Path(__file__).resolve().parents[2] / "prototypes/w01-p/extension"
     with sync_playwright() as pw, TemporaryDirectory() as profile:
         context = pw.chromium.launch_persistent_context(
@@ -73,10 +142,10 @@ def main():
         browser = pw.chromium.launch(executable_path=os.environ.get("KPN_CHROMIUM", pw.chromium.executable_path),
                                      args=["--no-sandbox"])
         try:
-            worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
+            worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker", timeout=15_000)
             ext = context.new_page()
             ext.goto(worker.url.rsplit("/", 1)[0] + "/synthetic.html")
-            expect(ext.locator("#version")).to_have_text("v0.5.0")
+            expect(ext.locator("#version")).to_have_text("v0.5.1")
             assert worker.evaluate("""async () => {
                 try {
                     const response = await fetch('http://127.0.0.1:8787/api/health', {
@@ -90,7 +159,7 @@ def main():
             host = context.new_page()
             link, code = create_room(host, "Phase 5A 合成接続")
             room = parse_qs(urlparse(link).query)["room"][0]
-            guests = [browser.new_page() for _ in range(2)]
+            guests = [browser.new_page() for _ in range(participants - 1)]
             for index, guest in enumerate(guests, 1):
                 guest.goto(link)
                 guest.get_by_label("参加コード").fill(code)
@@ -111,9 +180,14 @@ def main():
             expect(host.locator(".statuses").get_by_text("会議中")).to_be_visible()
             state_path = BASE_URL + f"api/rooms/{room}/status"
             first = context.request.get(state_path).json()
-            pair(ext, host, room, first["generation"], first["consentVersion"])
-            expect(ext.locator("#metrics")).to_contain_text("永続ACK 102", timeout=75_000)
-            expect(host.get_by_text("サーバー保存済みの最大連番 102", exact=False)).to_be_visible(timeout=22_000)
+            started = monotonic()
+            pair(ext, host, room, first["generation"], first["consentVersion"], participants, args.endurance)
+            ext.wait_for_function("async count => (await chrome.runtime.sendMessage({command:'status'})).acks >= count",
+                                  arg=expected, timeout=75_000, polling=500)
+            if not args.endurance:
+                expect(host.get_by_text(f"サーバー保存済みの最大連番 {expected}", exact=False)).to_be_visible(timeout=22_000)
+            if os.environ.get("KPN_UI_TELEMETRY"):
+                assert diagnostics(ext)["retries"] == 1
             guest = guests[1]
             open_controls(guest)
             expect(guest.get_by_role("heading", name="Phase 5A 合成字幕接続")).to_have_count(0)
@@ -129,9 +203,35 @@ def main():
             expect(support.get_by_text("AI Mock", exact=False).first).to_be_visible()
 
             expect(guest.locator("#timeline article").first).to_be_visible(timeout=95_000)
+            assert diagnostics(ext)["rotations"] > 0
+            report(ext, started, participants, "short-fixture", http=http_metrics())
 
-            open_controls(host)
-            button(host, "一時停止").click()
+            guest.context.set_offline(True)
+            expect(guest.get_by_text("接続確認中・操作停止")).to_be_visible()
+            guest.context.set_offline(False)
+            expect(guest.get_by_text("接続済み", exact=False).first).to_be_visible()
+
+            if args.endurance:
+                # Wait on elapsed wall-clock time while Playwright and browser events keep flowing.
+                for minutes in (30, 60, 90, 120):
+                    deadline = started + minutes * 60
+                    while monotonic() < deadline:
+                        ext.wait_for_timeout(max(1, min(5000, (deadline - monotonic()) * 1000)))
+                        assert diagnostics(ext)["phase"] == "capturing"
+                    sample = report(ext, started, participants, f"{minutes}min", http=http_metrics())
+                    assert sample["rotations"] > 0 and sample["leaseRenewals"] > 0
+                expected += 476 * participants * 2
+                expect(ext.locator("#metrics")).to_contain_text(f"永続ACK {expected}", timeout=15_000)
+                assert diagnostics(ext)["observed"] == expected
+                expect(guest.get_by_text(f"合成耐久 7185-{participants}", exact=False).first).to_be_visible(timeout=25_000)
+                report(ext, started, participants, "endurance-complete", http=http_metrics())
+            else:
+                expect(ext.locator("#status")).to_contain_text("合成シナリオ完了")
+
+            open_controls(guest)
+            revoke = guest.get_by_role("button", name=re.compile("同意を撤回"))
+            revoke.click()
+            button(guest, "確認して実行").click()
             expect(ext.locator("#status")).to_contain_text("停止中", timeout=18_000)
             open_controls(guest)
             expect(guest.get_by_text("本人の同意　同意が必要")).to_be_visible()
@@ -142,7 +242,7 @@ def main():
             expect(host.locator(".statuses").get_by_text("会議中")).to_be_visible()
             second = context.request.get(state_path).json()
             assert second["generation"] > first["generation"]
-            pair(ext, host, room, second["generation"], second["consentVersion"])
+            pair(ext, host, room, second["generation"], second["consentVersion"], participants)
             expect(ext.locator("#metrics")).to_contain_text(re.compile(r"永続ACK [1-9]"), timeout=18_000)
             button(host, "会議を終了").click()
             button(host, "確認して実行").click()
@@ -150,6 +250,7 @@ def main():
             expect(ext.locator("#status")).to_contain_text("停止中", timeout=18_000)
 
             open_controls(host)
+            deletion_start = time() * 1000
             button(host, "データの削除を要求").click()
             button(host, "確認して実行").click()
             expect(host.get_by_role("heading", name="会議は利用できません")).to_be_visible()
@@ -160,6 +261,7 @@ def main():
             result = operator.request.post(BASE_URL + f"api/admin/deletion/{room}",
                 headers={"Origin": BASE_URL.rstrip("/"), "X-CSRF-Token": login.json()["csrf"]}, data={})
             assert result.ok and result.json()["deleted"]
+            report(ext, started, participants, "deleted", http=http_metrics(), deletionHttp=http_metrics(deletion_start))
             print("Chromium MV3 synthetic capture, ACK, participant sync, stop, re-pair, minutes and deletion passed")
         finally:
             browser.close()

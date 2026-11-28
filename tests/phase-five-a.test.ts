@@ -37,6 +37,10 @@ test('P5A Chromeの取得Originは合成オプトイン・ループバック・�
       assert.equal((await send(extensionOrigin, { Cookie: 'synthetic=x' })).status, 403);
       if (syntheticExtension) {
         assert.equal((await send(extensionOrigin, { 'X-Capture-Signature': 'a'.repeat(86) })).status, 403);
+        const invalidEncoding = await fetch(base + path, {
+          method: 'POST', headers: { ...message.headers, Origin: extensionOrigin }, body: '\uFEFF' + message.raw
+        });
+        assert.equal(invalidEncoding.status, 400);
         assert.equal((await send(extensionOrigin)).status, 200);
         assert.equal((await send(extensionOrigin)).status, 409);
       } else {

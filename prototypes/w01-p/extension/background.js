@@ -30,8 +30,9 @@ export function commandFor(message, sender) {
       if (Object.keys(message).length !== 5) return;
       return capture.pair(message).then(() => capture.diagnostics());
     case 'start':
-      if (Object.keys(message).length !== 3 || message.confirmed !== true) return;
-      capture.start(message.participants);
+      if (Object.keys(message).length !== 4 || message.confirmed !== true ||
+          typeof message.endurance !== 'boolean') return;
+      capture.start(message.participants, message.endurance);
       return capture.diagnostics();
     case 'stop':
       if (Object.keys(message).length !== 1) return;

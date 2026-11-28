@@ -11,7 +11,7 @@ const sessionId = 'synthetic-session';
 const health = { mode: 'local', ai: 'mock', extension: 'synthetic-p5a' };
 const digest = raw => createHash('sha256').update(raw).digest('hex');
 
-async function harness(intercept, participants = 3) {
+async function harness(intercept, participants = 3, endurance = false) {
   let now = initial;
   let publicKey;
   let expiresAt = now + 120_000;
@@ -61,9 +61,22 @@ async function harness(intercept, participants = 3) {
   assert.equal(client.key.extractable, false);
   publicKey = createPublicKey({ key: Buffer.from(key.publicKey, 'base64url'), type: 'spki', format: 'der' });
   await client.pair(scope);
-  if (client.phase === 'ready') client.start(participants);
+  if (client.phase === 'ready') client.start(participants, endurance);
   return { client, requests, receipts, async advance(ms) { now += ms; await client.tick(); } };
 }
+
+test('合成耐久台本は4人分の120分の予定を既存の署名・ACK経路で送る', async () => {
+  const { client, receipts, advance } = await harness(undefined, 4, true);
+  for (let elapsed = 0; elapsed < 7200; elapsed += 5) await advance(5000);
+  const result = client.diagnostics();
+  assert.equal(result.phase, 'capturing');
+  assert.equal(result.observed, 104 + 476 * 4 * 2);
+  assert.equal(result.acks, result.observed);
+  assert.equal(receipts.size, result.acks);
+  assert.equal(result.missing, 0);
+  assert.equal(result.fixtureComplete, true);
+  assert.ok(result.leaseRenewals > 100 && result.rotations > 50);
+});
 
 test('P5A 52秒・90観測、確定と訂正、同名同文・話者不明を3人/4人で全件ACK', async () => {
   for (const [participants, count] of [[3, 102], [4, 104]]) {

@@ -52,8 +52,22 @@ export function fixture(participants) {
   ];
 }
 
+export function enduranceFixture(participants) {
+  const samples = fixture(participants);
+  for (let at = 60_000; at < 120 * 60_000; at += 15_000) {
+    const readings = Array.from({ length: participants }, (_, speaker) => ({
+      key: `endurance-${at}-${speaker}`,
+      name: `合成話者 ${speaker + 1}`,
+      text: '会場と参加費の候補を確認します。'.repeat(5) + ` 合成耐久 ${at / 1000}-${speaker + 1}`
+    }));
+    samples.push({ at, readings }, { at: at + 2000, readings: null });
+  }
+  return samples;
+}
+
 const newMetrics = () => ({ observed: 0, revisions: 0, batches: 0, acks: 0, retries: 0, missing: 0,
-  unconfirmed: 0, discardedUnsent: 0, rejected: 0, lastAckAt: null, lastLatencyMs: null, maxLatencyMs: null });
+  unconfirmed: 0, discardedUnsent: 0, rejected: 0, lastAckAt: null, lastLatencyMs: null, maxLatencyMs: null,
+  leaseRenewals: 0, rotations: 0 });
 
 export class SyntheticCapture {
   constructor({ request = globalThis.fetch.bind(globalThis), now = Date.now } = {}) {
@@ -62,6 +76,7 @@ export class SyntheticCapture {
     this.phase = 'stopped';
     this.reason = 'new-worker';
     this.metrics = newMetrics();
+    this.ackLatency = { initial: new Array(121).fill(0), final: new Array(121).fill(0) };
     this.pending = [];
   }
 
@@ -72,7 +87,7 @@ export class SyntheticCapture {
       generation: this.generation ?? null, consentVersion: this.consentVersion ?? null,
       leaseUntil: this.leaseUntil ?? null, expiresAt: this.expiresAt ?? null,
       fixtureComplete: this.fixtureComplete ?? false, delivery: this.delivery ?? 'idle', unsent: this.pending.length, awaiting: this.inFlight?.events.length ?? 0,
-      ...this.metrics };
+      ...this.metrics, ackLatencyBuckets250ms: this.ackLatency };
   }
 
   stop(reason = 'manual-stop') {
@@ -91,6 +106,7 @@ export class SyntheticCapture {
   async prepare() {
     if (this.active || this.phase === 'pairing' || this.phase === 'generating') fail('state');
     this.metrics = newMetrics();
+    for (const buckets of Object.values(this.ackLatency)) buckets.fill(0);
     this.generation = this.consentVersion = this.lastTick = undefined;
     this.fixtureComplete = false;
     this.phase = 'generating';
@@ -183,8 +199,8 @@ export class SyntheticCapture {
     if (!this.active || now >= this.leaseUntil || now >= this.expiresAt || now < this.lastTick) fail('lease-expired');
   }
 
-  start(participants) {
-    if (this.phase !== 'ready' || ![3, 4].includes(participants)) fail('state');
+  start(participants, endurance = false) {
+    if (this.phase !== 'ready' || ![3, 4].includes(participants) || typeof endurance !== 'boolean') fail('state');
     this.assertLive();
     this.phase = 'capturing';
     this.startedAt = this.now();
@@ -196,7 +212,7 @@ export class SyntheticCapture {
     this.observedAt = this.startedAt;
     this.fixtureTime = 0;
     this.tracker.start([]);
-    this.source = fixture(participants);
+    this.source = endurance ? enduranceFixture(participants) : fixture(participants);
     this.index = 0;
     this.seq = 0;
     this.pendingBytes = 0;
@@ -253,6 +269,11 @@ export class SyntheticCapture {
     this.metrics.missing = missing.reduce((total, range) => total + range.to - range.from + 1, 0);
     this.metrics.acks += events.length;
     this.metrics.lastAckAt = this.now();
+    for (const { event, observedAt } of events) {
+      const bucket = Math.min(120, Math.ceil(Math.max(0, this.metrics.lastAckAt - observedAt) / 250));
+      if (event.revision === 1) this.ackLatency.initial[bucket]++;
+      if (event.state === 'final') this.ackLatency.final[bucket]++;
+    }
     this.metrics.lastLatencyMs = Math.max(0, this.metrics.lastAckAt - events.at(-1).observedAt);
     this.metrics.maxLatencyMs = Math.max(this.metrics.maxLatencyMs ?? 0, this.metrics.lastAckAt - events[0].observedAt);
   }
@@ -273,6 +294,8 @@ export class SyntheticCapture {
           if (signal.aborted) return;
           this.assertLive();
           this.checkDeadlines(result, now, rotate);
+          if (rotate) this.metrics.rotations++;
+          else this.metrics.leaseRenewals++;
         } catch (error) {
           if (rotate && (error.code === 'connection' || error.code === 'invalid-response')) fail('rotation-uncertain');
           throw error;

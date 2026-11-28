@@ -1,0 +1,38 @@
+name: Phase 5B real-time synthetic endurance
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  endurance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    strategy:
+      fail-fast: false
+      matrix:
+        participants: [3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --ignore-scripts
+      - run: pip install playwright==1.58.0 && python -m playwright install --with-deps chromium
+      - name: Run the two-hour wall-clock trial
+        run: |
+          set -o pipefail
+          tests/ui/run-extension.sh firestore --participants "${{ matrix.participants }}" --endurance | tee endurance.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p5b-endurance-${{ matrix.participants }}-participants
+          path: endurance.log
+          retention-days: 14
