@@ -5,7 +5,7 @@ import type { MeetingAi } from './ai-state';
 import { captionCollection, receiptKey, sequenceKey } from './caption-storage';
 import type { CaptionHead, Receipt, Sequence } from './caption-storage';
 import type { Store } from './store';
-import type { HostSession, Ledger, Member, RequestIdentity, Room } from './models';
+import type { HostSession, Ledger, Member, RequestIdentity, RetentionRecord, Room } from './models';
 import { digest, equal, mac, publicKey, reject, token } from './security';
 import type { VerifyAccount } from './security';
 
@@ -14,6 +14,7 @@ export const day = 24 * hour;
 const credentials = /^[A-Za-z0-9_-]{32}$/;
 export const roomKey = (id: string) => `rooms/${id}`;
 export const ledgerKey = (id: string) => `ledgers/${id}`;
+export const deletionOwnerProof = (roomId: string, owner: string) => digest(JSON.stringify([roomId, owner]));
 export const sessionKey = (value: string) => `sessions/${digest(value)}`;
 export const aiKey = (id: string) => `meetingai/${id}`;
 export const minutesKey = (id: string) => `minutes/${id}`;
@@ -48,8 +49,8 @@ export function currentRoom(records: ReadonlyMap<string, unknown>, roomId: strin
   if (!ledger || !room || room.id !== roomId || ledger.owner !== room.owner || ledger.generation !== room.generation) {
     reject(404, 'not-found');
   }
-  if (!Number.isFinite(ledger.expires) || now >= ledger.expires || ledger.requested || ledger.deleted ||
-      room.state === 'quarantined' || room.captionStorage !== 2) reject(410, 'expired');
+  if (!Number.isFinite(now) || !Number.isFinite(ledger.expires) || now >= ledger.expires || ledger.requested || ledger.deleted ||
+      room.state === 'quarantined' || room.recoveryHold || room.captionStorage !== 2) reject(410, 'expired');
   return { room, ledger };
 }
 
@@ -60,7 +61,7 @@ function checkCsrf(hash: string, identity: RequestIdentity) {
 export function hostSession(records: ReadonlyMap<string, unknown>, actor: RequestIdentity, now: number, mutation: boolean) {
   if (!credentials.test(actor.credential)) reject(401, 'unauthenticated');
   const session = records.get(sessionKey(actor.credential)) as HostSession | undefined;
-  if (!session || session.revoked || now >= session.expires) reject(401, 'unauthenticated');
+  if (!session || session.revoked || !Number.isFinite(session.expires) || now >= session.expires) reject(401, 'unauthenticated');
   if (mutation) checkCsrf(session.csrf, actor);
   return session.principal;
 }
@@ -68,7 +69,7 @@ export function hostSession(records: ReadonlyMap<string, unknown>, actor: Reques
 function memberSession(room: Room, identity: RequestIdentity, now: number, mutation: boolean) {
   if (!credentials.test(identity.credential)) reject(401, 'unauthenticated');
   const member = room.members.find(value => equal(value.credential, digest(identity.credential)));
-  if (!member || member.status === 'revoked' || now >= member.expires) reject(401, 'unauthenticated');
+  if (!member || member.status === 'revoked' || !Number.isFinite(member.expires) || now >= member.expires) reject(401, 'unauthenticated');
   if (mutation) checkCsrf(member.csrf, identity);
   return member;
 }
@@ -119,7 +120,7 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
     const key = sessionKey(identity.credential);
     return store.transact([key], records => {
       hostSession(records, identity, clock(), true);
-      return { value: {}, writes: { [key]: { ...(records.get(key) as HostSession), revoked: true } } };
+      return { value: {}, writes: { [key]: null } };
     });
   }
 
@@ -285,10 +286,12 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
     return store.transact<object>([...roomKeys(roomId), sessionKey(identity.credential),
       ...(ending ? [aiKey(roomId), minutesKey(roomId)] : [])], records => {
       const now = clock();
-      const priorLedger = records.get(ledgerKey(roomId)) as Ledger | undefined;
+      const priorLedger = records.get(ledgerKey(roomId)) as RetentionRecord | undefined;
       if (name === 'delete' && priorLedger?.requested) {
         const principal = hostSession(records, identity, now, true);
-        if (principal.role !== 'host' || principal.id !== priorLedger.owner) reject(403, 'forbidden');
+        const ownsDeletion = 'owner' in priorLedger ? principal.id === priorLedger.owner :
+          priorLedger.ownerProof === deletionOwnerProof(roomId, principal.id);
+        if (principal.role !== 'host' || !ownsDeletion) reject(403, 'forbidden');
         return { value: { state: 'quarantined', deleted: priorLedger.deleted } };
       }
       const { room, ledger } = currentRoom(records, roomId, now);
@@ -299,8 +302,8 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
       const previous = room.operations.find(op => op.actor === actor.id && op.id === input.opId);
       const output = (result: object) => ({ ...result, ...(capability ? { code: capability } : {}) });
       if (previous) {
-        if (previous.hash !== fingerprint || name === 'invite' && room.invite.hash !== digest(capability) ||
-            name === 'pair' && room.pair?.hash !== digest(capability)) reject(409, 'conflict');
+        if (previous.hash !== fingerprint || name === 'invite' && (room.invite.hash !== digest(capability) || now >= room.invite.expires) ||
+            name === 'pair' && (!room.pair || room.pair.hash !== digest(capability) || now >= room.pair.expires)) reject(409, 'conflict');
         return { value: output(previous.result) };
       }
       if (room.version !== input.expectedVersion) reject(409, 'conflict');
@@ -384,7 +387,8 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
               sideEffects[aiKey(roomId)] = ai;
             }
             sideEffects[minutesKey(roomId)] = { version: 1, state: 'queued' };
-            room.invite.expires = now + hour;
+            if (room.invite.expires <= now) room.invite.hash = '';
+            else room.invite.expires = now + hour;
             ledger.expires = now + 7 * day;
             ledger.nextAt = ledger.expires;
             for (const member of room.members) {
@@ -410,6 +414,7 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
           stopCapture(room);
           room.state = 'quarantined';
           ledger.requested = true;
+          ledger.requestedAt = now;
           ledger.nextAt = now;
           break;
       }

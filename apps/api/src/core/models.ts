@@ -13,6 +13,7 @@ export type Capture = {
 };
 export type Room = {
   captionStorage: 2;
+  recoveryHold?: true;
   id: string; owner: string; creationHash: string; title: string; state: MeetingState; version: number; generation: number;
   captureConsentVersion?: number; finalCaptionChanges?: number;
   minutesConsent?: { purpose: 'minutes'; version: number; generation: number; endedAt: number };
@@ -27,6 +28,10 @@ export type Room = {
 };
 export type Ledger = {
   owner: string; expires: number; generation: number; requested: boolean; deleted: boolean;
-  attempts: number; nextAt: number; lease?: { id: string; until: number };
+  attempts: number; nextAt: number; requestedAt?: number; lease?: { id: string; until: number };
 };
+export type Tombstone = {
+  requested: true; deleted: true; deletedAt: number; generation: number; ownerProof?: string;
+};
+export type RetentionRecord = Ledger | Tombstone;
 export type RequestIdentity = { credential: string; csrf?: string };
