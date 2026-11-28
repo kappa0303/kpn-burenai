@@ -1,0 +1,6 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    { "collectionGroup": "captionsplit", "fieldPath": "payload", "indexes": [] }
+  ]
+}

@@ -1,7 +1,7 @@
 import { meetingPrivateRequest, privateQuestionInput } from '@kpn/contracts';
 import type { Clock, MeetingPrivateProvider } from '@kpn/contracts';
 import { meetingPrivateMock } from '@kpn/ai-mock';
-import { captionContext, gaps, selectContext } from './ai-context';
+import { gaps, searchableContext, selectContext } from './ai-context';
 import { active, checkVersion, eligible, readBudget, requestBase, requestKeys, reserveAi, runMock, settleAi } from './ai-gate';
 import { publicOutput } from './ai-state';
 import { aiBudgetPolicy, budgetKey } from './lifecycle';
@@ -23,7 +23,7 @@ export function privateMeetingAi(store: Store, clock: Clock, provider: MeetingPr
     try {
       const reservationId = token();
       const keys = requestKeys(roomId, actor);
-      const { lines, input } = await store.transact([...keys, budgetKey], records => {
+      const { lines, input } = await store.transact([...keys, budgetKey], async (records, reads) => {
         const started = clock();
         const { room, ledger } = active(eligible(records, roomId, actor, started, true), started);
         const budget = readBudget(records);
@@ -33,9 +33,9 @@ export function privateMeetingAi(store: Store, clock: Clock, provider: MeetingPr
         if (quota?.seen.has(requestId)) reject(409, 'conflict');
         if (quota && quota.seen.size >= maximum) reject(429, 'limit');
         const questionBytes = Buffer.byteLength(JSON.stringify(question));
-        const lines = selectContext(captionContext(room), Math.min(12000, 22000 - questionBytes), question);
+        const lines = selectContext(await searchableContext(room, reads, question), Math.min(12000, 22000 - questionBytes), question);
         const input = schema(meetingPrivateRequest, { ...requestBase(roomId, room, Math.min(ledger.expires, started + 15000),
-          requestId, reservationId, lines, gaps(room).length > 0), scope: 'private', purpose: 'private-chat', question });
+          requestId, reservationId, lines, (await gaps(room, reads)).length > 0), scope: 'private', purpose: 'private-chat', question });
         if (Buffer.byteLength(JSON.stringify(input)) > input.limits.inputBytes) reject(413, 'limit');
         return { value: { lines, input },
           writes: reserveAi(budget, started, reservationId, 'support', 'private-chat') };

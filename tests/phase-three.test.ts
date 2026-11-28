@@ -88,8 +88,8 @@ test('P3 private canary stays out of provider inputs, shared data, store, admin 
   const writes: object[] = [];
   const base = memoryStore();
   const store: Store = { transact(keys, run) {
-    return base.transact(keys, records => {
-      const result = run(records);
+    return base.transact(keys, async (records, reads) => {
+      const result = await run(records, reads);
       if (result.writes) writes.push(structuredClone(result.writes));
       return result;
     });

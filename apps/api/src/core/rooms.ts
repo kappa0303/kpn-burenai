@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { id, positive, text } from '@kpn/contracts';
 import type { Clock } from '@kpn/contracts';
 import type { MeetingAi } from './ai-state';
+import { captionCollection, receiptKey } from './caption-storage';
+import type { CaptionHead, Receipt } from './caption-storage';
 import type { Store } from './store';
 import type { HostSession, Ledger, Member, RequestIdentity, Room } from './models';
 import { digest, equal, mac, publicKey, reject, token } from './security';
@@ -25,6 +27,7 @@ export function schema<T extends z.ZodType>(validator: T, raw: unknown): z.outpu
 
 export function notify(room: Room, change: Omit<Room['changes'][number], 'cursor'> = { kind: 'state' }) {
   room.changes.push({ ...change, cursor: ++room.cursor });
+  if (change.kind !== 'caption') room.aiViewCursor = room.cursor;
   if (room.changes.length > 200) room.changes.shift();
 }
 
@@ -42,11 +45,11 @@ export function invalidateConsent(room: Room) {
 export function currentRoom(records: ReadonlyMap<string, unknown>, roomId: string, now: number) {
   const ledger = records.get(ledgerKey(roomId)) as Ledger | undefined;
   const room = records.get(roomKey(roomId)) as Room | undefined;
-  if (!ledger || !room || ledger.owner !== room.owner || ledger.generation !== room.generation) {
+  if (!ledger || !room || room.id !== roomId || ledger.owner !== room.owner || ledger.generation !== room.generation) {
     reject(404, 'not-found');
   }
   if (!Number.isFinite(ledger.expires) || now >= ledger.expires || ledger.requested || ledger.deleted ||
-      room.state === 'quarantined') reject(410, 'expired');
+      room.state === 'quarantined' || room.captionStorage !== 2) reject(410, 'expired');
   return { room, ledger };
 }
 
@@ -137,10 +140,10 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
         return { value: { roomId, invite } };
       }
       const room: Room = {
-        id: roomId, owner: actor.id, creationHash: digest(input.title), title: input.title, state: 'prepared', version: 1, generation: 0,
+        captionStorage: 2, id: roomId, owner: actor.id, creationHash: digest(input.title), title: input.title, state: 'prepared', version: 1, generation: 0,
         consentVersion: 1, hostConsent: 0, endedAt: null, members: [],
         invite: { hash: digest(invite), expires: now + day }, attempts: { count: 0, until: 0 },
-        capturer: null, explainedVersion: 0, pair: null, captures: [], cursor: 0, changes: [],
+        capturer: null, explainedVersion: 0, pair: null, captures: [], cursor: 0, aiViewCursor: 0, changes: [],
         operations: []
       };
       const ledger: Ledger = { owner: actor.id, expires: now + day, generation: 0,
@@ -189,7 +192,7 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
   }
 
   async function view(roomId: string, identity: RequestIdentity, kind: 'status' | 'snapshot' | 'sync', after?: string) {
-    return store.transact<object>([...roomKeys(roomId), sessionKey(identity.credential)], records => {
+    return store.transact<object>([...roomKeys(roomId), sessionKey(identity.credential)], async (records, reads) => {
       const now = clock();
       const { room, ledger } = currentRoom(records, roomId, now);
       const actor = caller(records, room, identity, now, false);
@@ -207,23 +210,43 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
         capturing: room.state === 'active' && room.members.every(member => member.status !== 'approved' || now < member.expires) &&
           room.captures.some(capture =>
           capture.generation === room.generation && capture.lease > now && capture.expires > now),
-        cursor: `${roomId}:${room.cursor}`
+        cursor: `${roomId}:${room.cursor}`, aiViewCursor: room.aiViewCursor
       };
       if (kind === 'sync') {
         const match = /^([A-Za-z0-9_-]{1,128}):(0|[1-9][0-9]{0,14})$/.exec(after ?? '');
         if (!match || match[1] !== roomId || Number(match[2]) > room.cursor) reject(400, 'invalid-input');
         const cursor = Number(match[2]);
         const snapshotRequired = cursor < (room.changes[0]?.cursor ?? 1) - 1;
-        return { value: { ...summary, snapshotRequired,
-          changes: snapshotRequired ? [] : room.changes.filter(item => item.cursor > cursor).map(item => {
-            const caption = item.kind === 'caption' ? room.captures.find(value => value.id === item.sessionId)
-              ?.events['event:' + item.eventId]?.revisions.find(event => event.revision === item.revision) : undefined;
-            return { ...item, ...(caption ? { caption } : {}) };
-          }) } };
+        const changes = snapshotRequired ? [] : room.changes.filter(item => item.cursor > cursor);
+        const receipts = await reads.get(changes.flatMap(item => item.kind === 'caption' ?
+          [receiptKey(roomId, item.sessionId!, item.seq!)] : []));
+        currentRoom(records, roomId, clock());
+        caller(records, room, identity, clock(), false);
+        return { value: { ...summary, snapshotRequired, changes: changes.map(({ seq, ...item }) => {
+          if (item.kind !== 'caption') return item;
+          const receipt = receipts.get(receiptKey(roomId, item.sessionId!, seq!)) as Receipt | undefined;
+          if (!receipt || receipt.changeCursor !== item.cursor || receipt.event.meetingId !== roomId ||
+              receipt.event.sessionId !== item.sessionId || receipt.event.seq !== seq) reject(503, 'unavailable');
+          return { ...item, eventId: receipt.event.eventId, revision: receipt.event.revision, caption: receipt.event };
+        }) } };
       }
       if (kind === 'snapshot') {
-        return { value: { ...summary, captions: room.captures.flatMap(capture =>
-          Object.values(capture.events).map(event => event.latest)) } };
+        const collection = captionCollection(roomId);
+        const match = /^([A-Za-z0-9_-]{1,128}):(0|[1-9][0-9]{0,14}):(0|[1-9][0-9]{0,14})$/.exec(after ?? '');
+        if (after !== undefined && (!match || match[1] !== roomId ||
+            Number(match[2]) > room.cursor || Number(match[3]) > Number(match[2]))) reject(400, 'invalid-input');
+        const anchor = match ? Number(match[2]) : room.cursor;
+        const page = await reads.page(collection, { limit: 51, snapshot: { after: Number(match?.[3] ?? 0), through: anchor } });
+        currentRoom(records, roomId, clock());
+        caller(records, room, identity, clock(), false);
+        const rows = [...page.values()].slice(0, 50) as CaptionHead[];
+        const nextPage = page.size > rows.length ? `${roomId}:${anchor}:${rows.at(-1)!.createdCursor}` : undefined;
+        const captions = rows.map(({ latest, generation }) => {
+          if (latest.meetingId !== roomId || !room.captures.some(capture =>
+            capture.id === latest.sessionId && capture.generation === generation)) reject(503, 'unavailable');
+          return latest;
+        });
+        return { value: { ...summary, cursor: `${roomId}:${anchor}`, captions, ...(nextPage && { nextPage }) } };
       }
       return { value: { ...summary, participation: actor.host ? 'host' : 'approved',
         ...(actor.host ? { capturerId: room.capturer, members: room.members.map(member => ({
@@ -317,6 +340,7 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
             room.state = 'active';
             room.startedAt ??= now;
             room.activeSince = now;
+            room.generationStartCursor = room.cursor;
             ledger.generation = ++room.generation;
           } else if (transition === 'pause') {
             if (room.state !== 'active') reject(409, 'conflict');

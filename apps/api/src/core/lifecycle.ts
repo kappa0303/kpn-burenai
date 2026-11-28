@@ -4,6 +4,7 @@ import type { Clock } from '@kpn/contracts';
 import type { Ledger, RequestIdentity } from './models';
 import { day, hostSession, aiKey, ledgerKey, minutesKey, roomKey, roomKeys, schema, sessionKey } from './rooms';
 import { reject, token } from './security';
+import { captionCollection } from './caption-storage';
 import type { Store } from './store';
 
 export const budgetKey = 'control/budget';
@@ -121,16 +122,27 @@ export function lifecycleService(store: Store, clock: Clock) {
     if (!approved) return { deleted: true };
     const bodyKeys = [roomKey(roomId), aiKey(roomId), minutesKey(roomId)];
     try {
+      const collection = captionCollection(roomId);
+      while (await store.transact([ledgerKey(roomId)], async (records, reads) => {
+        const ledger = records.get(ledgerKey(roomId)) as Ledger | undefined;
+        if (ledger?.lease?.id !== lease || ledger.lease.until <= clock()) reject(409, 'conflict');
+        const page = await reads.page(collection, { limit: 100, keysOnly: true });
+        if (!page.size) return { value: false };
+        ledger.lease.until = clock() + 30_000;
+        return { value: true, writes: { ...Object.fromEntries([...page.keys()].map(key => [key, null])),
+          [ledgerKey(roomId)]: ledger } };
+      })) { /* Query the first remaining page after each committed deletion. */ }
       await store.transact(keys, records => {
         const ledger = records.get(ledgerKey(roomId)) as Ledger | undefined;
-        if (ledger?.lease?.id !== lease) reject(409, 'conflict');
+        if (ledger?.lease?.id !== lease || ledger.lease.until <= clock()) reject(409, 'conflict');
         return { value: null, writes: Object.fromEntries(bodyKeys.map(key => [key, null])) };
       });
-      return await store.transact(keys, records => {
+      return await store.transact(keys, async (records, reads) => {
         const ledger = records.get(ledgerKey(roomId)) as Ledger | undefined;
-        if (ledger?.lease?.id !== lease || bodyKeys.some(key => records.has(key) && records.get(key) !== undefined)) {
+        if (ledger?.lease?.id !== lease || ledger.lease.until <= clock() || bodyKeys.some(key => records.has(key) && records.get(key) !== undefined)) {
           reject(503, 'unavailable');
         }
+        if ((await reads.page(collection, { limit: 1, keysOnly: true })).size) reject(503, 'unavailable');
         ledger.deleted = true;
         delete ledger.lease;
         return { value: { deleted: true }, writes: { [ledgerKey(roomId)]: ledger } };

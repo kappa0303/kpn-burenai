@@ -14,7 +14,7 @@ type Topic = NonNullable<Output['topic']> & { id: string; version: number; inter
 export type Job = { id: string; actorId: string; purpose: string; fingerprint: string;
   state: 'running' | 'complete' | 'failed' | 'cancelled'; until: number; reason: string | null };
 export type MeetingAi = {
-  version: number; lastPeriodic: number | null; currentTopicId: string | null; topics: Topic[];
+  version: number; captionCursor?: number; lastPeriodic: number | null; currentTopicId: string | null; topics: Topic[];
   processed: Record<string, string>; candidates: MeetingCandidate[]; agenda: AgendaItem[];
   agendaHistory: AgendaItem[];
   summary: PublicOutput | null; messages: { id: string; version: number; author: string;
@@ -72,6 +72,17 @@ export function foldSummary(state: MeetingAi, output: Output, lines: CaptionLine
   }
   Object.assign(topic, output.topic, { version: topic.version + 1 });
   state.currentTopicId = topic.id;
+}
+
+export function stateReferences(state: MeetingAi, view: string = 'timeline'): MeetingEvidence[] {
+  const refs = (output: PublicOutput | null) => output ?
+    [...(output.topic?.refs ?? []), ...output.items.flatMap(item => item.refs)] : [];
+  if (view === 'shared') return state.messages.flatMap(message => refs(message.answer));
+  const agenda = state.agenda.flatMap(item => item.refs);
+  if (view === 'agenda') return agenda;
+  return [...refs(state.summary), ...state.topics.flatMap(topic =>
+    [...topic.refs, ...topic.intervals.flatMap(interval => interval.refs)]),
+  ...agenda, ...state.candidates.flatMap(item => item.refs)];
 }
 
 export function validatedState(state: MeetingAi, lines: CaptionLine[]) {

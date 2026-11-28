@@ -2,9 +2,9 @@ import { z } from 'zod';
 import { meetingSharedRequest } from '@kpn/contracts';
 import type { Clock, MeetingEvidence } from '@kpn/contracts';
 import { meetingSharedMock } from '@kpn/ai-mock';
-import { captionContext, gaps, selectContext } from './ai-context';
+import { gaps, recentContext, referencedContext, selectContext } from './ai-context';
 import { eligible, readBudget, requestBase, requestKeys, reserveAi, runMock, settleAi } from './ai-gate';
-import { readAi, validatedState } from './ai-state';
+import { readAi, stateReferences, validatedState } from './ai-state';
 import { aiBudgetPolicy, budgetKey } from './lifecycle';
 import type { RequestIdentity } from './models';
 import { aiKey, currentRoom, minutesKey, notify, roomKey, roomKeys, schema } from './rooms';
@@ -27,14 +27,15 @@ export function minutesService(store: Store, clock: Clock) {
     const key = minutesKey(roomId);
     const keys = [...roomKeys(roomId), aiKey(roomId), key, budgetKey];
     const jobId = token();
-    const dispatch = await store.transact(keys, records => {
+    const dispatch = await store.transact(keys, async (records, reads) => {
       const now = clock();
       const { room, ledger } = currentRoom(records, roomId, now);
       const before = (records.get(key) as Minutes | undefined) ?? queuedMinutes;
       if (room.state !== 'ended' || before.state !== 'queued' && before.state !== 'running' ||
           before.job && before.job.until > now) return { value: undefined };
-      const lines = captionContext(room);
-      const state = validatedState(readAi(records.get(aiKey(roomId))), lines);
+      const saved = readAi(records.get(aiKey(roomId)));
+      const state = validatedState(saved, await referencedContext(room, reads, stateReferences(saved)));
+      const gapList = await gaps(room, reads);
       const candidates = state.candidates.filter(item => !item.needsReview);
       const list = (values: string[]) => values.length ? values.map(value => '- ' + value).join('\n') : '確認できた記録なし';
       const from = room.startedAt;
@@ -50,10 +51,10 @@ export function minutesService(store: Store, clock: Clock) {
         '## 確認待ちの決定候補\n' + list(candidates.filter(item => item.kind === 'decision').map(item => item.text)),
         '## 宿題・タスク候補\n' + list(candidates.filter(item => item.kind === 'task').map(item => item.text + '（担当者・期限ともに未確認）')),
         '## 保留・未解決候補\n' + list(candidates.filter(item => item.kind === 'issue' || item.kind === 'deferred').map(item => item.text)),
-        '## 字幕欠損・未確認区間\n' + list(gaps(room).map(gap => `連番 ${gap.from}〜${gap.to}`)) +
+        '## 字幕欠損・未確認区間\n' + list(gapList.map(gap => `連番 ${gap.from}〜${gap.to}`)) +
           '\n字幕のない区間や暫定字幕は根拠未確認です。'
       ].join('\n\n').slice(0, 14000);
-      const context = selectContext(lines, 12000);
+      const context = selectContext(await recentContext(room, reads), 12000);
       const refs = [...state.topics.filter(item => !item.needsReview).flatMap(item => item.refs),
         ...candidates.flatMap(item => item.refs)].slice(0, 48);
       const draft: Minutes = { version: before.version + 1, state: 'draft', text, refs, source: 'structured' };
@@ -69,7 +70,7 @@ export function minutesService(store: Store, clock: Clock) {
       }
       const until = Math.min(ledger.expires, now + 12000);
       const input = schema(meetingSharedRequest, {
-        ...requestBase(roomId, room, until, jobId, jobId, context, gaps(room).length > 0),
+        ...requestBase(roomId, room, until, jobId, jobId, context, gapList.length > 0),
         scope: 'shared', purpose: 'minutes', currentTopic: null, agendaTitles: []
       });
       return { value: { input, context, draft }, writes: {

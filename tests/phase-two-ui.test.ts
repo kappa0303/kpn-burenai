@@ -32,7 +32,7 @@ test('UI obtains snapshot when a cursor falls out of the retained history', asyn
       ? Response.json({ ...base, cursor: 'room:205', snapshotRequired: true, changes: [] })
       : Response.json({ ...base, cursor: 'room:206', captions: [] });
   });
-  const status = { ...base, participation: 'host' as const, members: [], capturerId: 'host' };
+  const status = { ...base, cursor: 'room:205', participation: 'host' as const, members: [], capturerId: 'host' };
   const next = await synchronize('room', previous, status, new AbortController().signal);
   assert.deepEqual(paths, ['/api/rooms/room/sync?after=room%3A2', '/api/rooms/room/snapshot']);
   assert.equal(next?.summary.cursor, 'room:206');
@@ -85,7 +85,12 @@ test('UI reads signed caption revisions through the Phase 1 HTTP snapshot and sy
   const address = server.address();
   assert.ok(address && typeof address !== 'string');
   const fetchHttp = globalThis.fetch;
-  context.mock.method(globalThis, 'fetch', (path: string, options?: RequestInit) => {
+  let reviseBetweenPages = false;
+  context.mock.method(globalThis, 'fetch', async (path: string, options?: RequestInit) => {
+    if (reviseBetweenPages && path.includes('/snapshot?page=')) {
+      reviseBetweenPages = false;
+      await capture.send([{ ...first, revision: 3, seq: 53, text: 'ページ間の訂正' }]);
+    }
     const headers = new Headers(options?.headers);
     headers.set('Cookie', 'kpn_local_session=' + fixture.host.credential);
     return fetchHttp('http://127.0.0.1:' + address.port + path, { ...options, headers });
@@ -101,6 +106,14 @@ test('UI reads signed caption revisions through the Phase 1 HTTP snapshot and sy
   const updated = await synchronize(fixture.roomId, snapshot, statusAfter, signal);
   assert.equal(updated?.captions.length, 1);
   assert.equal(updated?.captions[0]?.text, '合成字幕の訂正版');
+
+  await capture.send(Array.from({ length: 50 }, (_, i) => capture.event({ eventId: 'extra-' + i, seq: i + 3 })));
+  const pagedStatus = await api<Status>(path + '/status', { signal });
+  reviseBetweenPages = true;
+  const paged = await synchronize(fixture.roomId, undefined, pagedStatus, signal);
+  assert.equal(paged?.captions.length, 51);
+  assert.equal(paged?.captions[0]?.text, 'ページ間の訂正');
+  assert.equal(paged?.summary.cursor, (await fixture.status()).cursor);
 });
 
 test('ended-room status updates the operation version without restarting caption synchronization', async context => {
