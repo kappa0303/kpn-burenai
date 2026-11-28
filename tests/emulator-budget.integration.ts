@@ -30,15 +30,10 @@ test('Firestore budget migration restarts, serializes month-end reservations and
     }
     return response;
   };
-  let attempts;
-  try {
-    attempts = await Promise.allSettled([
-      f.lifecycle.budget(f.operator, 'reserve', reserve('firestore-a', 200 * yen)),
-      budget(f.operator, 'reserve', reserve('firestore-b', 200 * yen))
-    ]);
-  } finally {
-    globalThis.fetch = fetchEmulator;
-  }
+  const attempts = await Promise.allSettled([
+    f.lifecycle.budget(f.operator, 'reserve', reserve('firestore-a', 200 * yen)),
+    budget(f.operator, 'reserve', reserve('firestore-b', 200 * yen))
+  ]).finally(() => { globalThis.fetch = fetchEmulator; });
   console.log('Firestore concurrent budget admission', { aborts, elapsedMs: Math.round(performance.now() - started) });
   const winner = attempts.find(result => result.status === 'fulfilled') as PromiseFulfilledResult<{ id: string }> | undefined;
   assert(winner);

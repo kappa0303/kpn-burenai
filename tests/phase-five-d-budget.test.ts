@@ -364,7 +364,7 @@ test('operator can record a documented overrun but cannot resize or overwrite it
 
 test('a reservation and dispatch claim made before midnight can incur new-month usage', async () => {
   const memory = memoryStore();
-  let crossMidnight: (() => void) | undefined;
+  const crossMidnight = () => f.advance(1);
   const store: Store = { ...memory, async transact(keys, run) {
     let claimed = false;
     const result = await memory.transact(keys, async (records, reads) => {
@@ -373,13 +373,12 @@ test('a reservation and dispatch claim made before midnight can incur new-month 
         !!(value as BudgetEntry | null)?.claimMonth && !(records.get(key) as BudgetEntry | undefined)?.claimMonth);
       return mutation;
     });
-    if (claimed && crossMidnight) crossMidnight();
+    if (claimed) crossMidnight();
     return result;
   } };
   const f = await setup(store);
   f.moveTo(rollover - 1);
   await f.prepare();
-  crossMidnight = () => f.advance(1);
   const mock = meetingPrivateMock();
   let reservationId = '';
   const service = privateMeetingAi(store, f.clock, { async generatePrivate(input, signal) {
