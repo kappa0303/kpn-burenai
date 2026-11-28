@@ -14,4 +14,4 @@ GitHubで仕様・調査・判断・コード・テスト結果を管理する�
 
 ## MVP Phase 0 の開発環境
 
-Node.js 22.13 以上を使用します。ローカル開発、Emulator、テスト、安全境界は [開発ガイド](docs/development/mvp-p0.md) を参照してください。字幕試作は [PR #3 の固定版](https://github.com/kappa0303/kpn-burenai/tree/5ac1b6db70fabf32420f2e805f1284854887efd0/prototypes/w01-p) で管理しています。
+Node.js 22.13 以上を使用します。ローカル開発、Emulator、テスト、安全境界は [開発ガイド](docs/development/mvp-p0.md) を参照してください。Windows開発者向けPowerShell手順は [Windows開発ガイド](docs/development/windows.md) にあります。字幕試作は [PR #3 の固定版](https://github.com/kappa0303/kpn-burenai/tree/5ac1b6db70fabf32420f2e805f1284854887efd0/prototypes/w01-p) で管理しています。
