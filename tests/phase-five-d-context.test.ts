@@ -159,3 +159,26 @@ test('P5D-C budget stop hides corrected evidence and never dispatches regenerati
   await assert.rejects(ai.read(f.roomId, f.host, 'evidence', old), { status: 404 });
   assert.equal(calls, 1);
 });
+
+test('P5D-C support does not reuse archived AI candidates after a capture generation change', async () => {
+  const f = await phaseOneFixture();
+  await f.prepare();
+  const previous = await f.pair();
+  await previous.send([previous.event({ state: 'final', finalReason: 'idle', text: '合成の旧世代の決定。' })]);
+  const provider = meetingSharedMock();
+  const inputs: MeetingSharedRequest[] = [];
+  const ai = sharedMeetingAi(f.store, f.clock, { generateShared(input, signal) {
+    inputs.push(input);
+    return provider.generateShared(input, signal);
+  } });
+  await ai.runPeriodic(f.roomId, f.host);
+  await f.operate(f.host, 'state', { action: 'pause' });
+  await f.prepare('resume');
+  const current = await f.pair();
+  await current.send([current.event({ state: 'final', finalReason: 'idle', text: '別の話題を検討中。' })]);
+  await advance(f, 120_000);
+  await ai.runPeriodic(f.roomId, f.host);
+  const reply = await ai.execute(f.roomId, f.host, 'support', { requestId: 'decisions-current', function: 'decisions' });
+  assert.doesNotMatch(JSON.stringify(reply), /旧世代の決定/);
+  assert.ok(inputs[1]?.context.every(item => item.ref.sessionId === current.grant.sessionId));
+});

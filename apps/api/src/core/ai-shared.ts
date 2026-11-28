@@ -3,7 +3,7 @@ import { billingMonth, explicitShareInput, id, meetingAgendaInput, meetingEviden
 import type { Clock, MeetingEvidence, MeetingSharedProvider, MeetingSharedRequest } from '@kpn/contracts';
 import { meetingSharedMock } from '@kpn/ai-mock';
 import { z } from 'zod';
-import { captionPositions, changedContext, chronological, evidenceMatches, gaps, pendingContext, referencedContext, searchableContext, selectContext } from './ai-context';
+import { captionPositions, changedContext, chronological, evidenceKey, evidenceMatches, gaps, pendingContext, referencedContext, searchableContext, selectContext } from './ai-context';
 import type { CaptionLine } from './ai-context';
 import { active, aiTimeout, checkVersion, eligible, requestBase, requestKeys,
   reserveAi, runMock, settleAi } from './ai-gate';
@@ -222,12 +222,16 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         return { value: { skipped: 'no-final-change' }, writes: { [aiKey(roomId)]: state } };
       }
       if (support && ['decisions', 'tasks', 'unresolved'].includes(support.function) &&
-        state.summary && changed.length === 0) {
+        state.summary && state.latestProcessed?.generation === room.generation && changed.length === 0) {
         const kinds = support.function === 'decisions' ? ['decision'] :
           support.function === 'tasks' ? ['task'] : ['issue', 'deferred'];
-        const view = validatedState(state, await referencedContext(room, reads, stateReferences(state)));
+        const evidence = await referencedContext(room, reads, stateReferences(state));
+        const view = validatedState(state, evidence);
+        const currentEvidence = new Map(evidence.filter(line => line.generation === room.generation)
+          .map(line => [evidenceKey(line.ref), line]));
         active(accessFor(records, clock()), clock());
-        const items = view.candidates.filter(item => !item.needsReview && kinds.includes(item.kind));
+        const items = view.candidates.filter(item => !item.needsReview && kinds.includes(item.kind) &&
+          item.refs.every(ref => evidenceMatches(currentEvidence.get(evidenceKey(ref)), ref)));
         return { value: { status: 'complete', coverage: { limited: true, from: null, to: null }, answer: { scope: 'shared', requestId, items,
           certainty: items.length ? 'limited' : 'insufficient', topic: null },
           confirmed: support.function === 'decisions' ? view.agenda.filter(item => !item.needsReview && item.status === 'confirmed').map(({ conclusion }) => ({ conclusion })) : [] } };

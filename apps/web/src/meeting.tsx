@@ -433,6 +433,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi 
 
   if (!summary || !status || status.participation === 'waiting') return null;
   const coverage = connected && !timelineError ? timeline?.coverage : undefined;
+  const coverageReason = summary.state !== 'active' || !summary.allConsented || !summary.capturing ? 'stopped' : aiStopped ? 'budget' : coverage?.reason;
   const topic = timeline?.topics.find(item => item.id === timeline.current);
   const liveText = room.connection === 'online' ? '接続済み' : '接続確認中・操作停止';
   const working = (state: AiState | undefined) => state === 'queued' || state === 'running';
@@ -467,7 +468,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi 
             <p className="eyebrow">現在の話題 <small>Mock</small></p>
             <h2 tabIndex={-1}>{topic?.title ?? '話題を準備中'}</h2>
             <p>{topic?.summary}</p>
-            {coverage && <p role="status">{coverageLabel[coverage.reason]}
+            {coverage && <p role="status">{coverageLabel[coverageReason ?? coverage.reason]}
               {coverage.pending.count > 0 && ` · 未反映 ${coverage.pending.count} 件`}
               {coverage.lastProcessed && ` · 反映済みの最終発言 ${clock(Date.parse(coverage.lastProcessed))}`}
             </p>}
