@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { billingMonth, id, moneyMicroyen } from '@kpn/contracts';
 import type { Clock } from '@kpn/contracts';
 import type { Ledger, RequestIdentity } from './models';
-import { day, hostSession, aiKey, ledgerKey, roomKey, roomKeys, schema, sessionKey } from './rooms';
-import { reject } from './security';
+import { day, hostSession, aiKey, ledgerKey, minutesKey, roomKey, roomKeys, schema, sessionKey } from './rooms';
+import { reject, token } from './security';
 import type { Store } from './store';
 
 export const budgetKey = 'control/budget';
@@ -70,7 +70,15 @@ export function updateBudget(ledger: Budget, month: string,
     return { value: entry, writes: { [budgetKey]: ledger } };
   }
   const current = amounts(ledger, month);
-  return { value: { month, ...current, warning: current.actual + current.retained >= warning,
+  const pending = ledger.reservations.filter(entry => entry.status === 'pending').reduce((sum, entry) => sum + entry.maximum, 0);
+  const counts: Record<string, number> = Object.create(null);
+  for (const entry of ledger.reservations) {
+    if (entry.month !== month || !entry.rateVersion.startsWith('mock-p3-')) continue;
+    const feature = entry.rateVersion.slice('mock-p3-'.length);
+    counts[feature] = (counts[feature] ?? 0) + 1;
+  }
+  return { value: { month, ...current, pending, reserved: current.retained - pending, counts,
+    target: 500_000_000, remaining: Math.max(0, ceiling - current.actual - current.retained - current.earmarked), warning: current.actual + current.retained >= warning,
     stopped: current.actual + current.retained + current.earmarked >= ceiling, ceiling } };
 }
 
@@ -95,45 +103,89 @@ export function lifecycleService(store: Store, clock: Clock) {
     });
   }
 
-  async function deleteRoom(actor: RequestIdentity, roomId: string) {
-    const keys = [...roomKeys(roomId), aiKey(roomId), sessionKey(actor.credential)];
+  async function deleteRoom(actor: RequestIdentity | undefined, roomId: string) {
+    const keys = [...roomKeys(roomId), aiKey(roomId), minutesKey(roomId), ...(actor ? [sessionKey(actor.credential)] : [])];
+    const lease = token();
     const approved = await store.transact(keys, records => {
       const now = clock();
-      operator(records, actor, now, true);
+      if (actor) operator(records, actor, now, true);
       const ledger = records.get(ledgerKey(roomId)) as Ledger | undefined;
       if (!ledger) reject(404, 'not-found');
       if (ledger.deleted) return { value: false };
       if (!ledger.requested && !(Number.isFinite(ledger.expires) && now >= ledger.expires)) reject(409, 'conflict');
-      if (now < ledger.nextAt) reject(429, 'limit');
+      if (now < ledger.nextAt || ledger.lease && now < ledger.lease.until) reject(429, 'limit');
       ledger.requested = true;
+      ledger.lease = { id: lease, until: now + 30_000 };
       return { value: true, writes: { [ledgerKey(roomId)]: ledger } };
     });
     if (!approved) return { deleted: true };
+    const bodyKeys = [roomKey(roomId), aiKey(roomId), minutesKey(roomId)];
     try {
       await store.transact(keys, records => {
-        operator(records, actor, clock(), true);
         const ledger = records.get(ledgerKey(roomId)) as Ledger | undefined;
-        if (!ledger?.requested) reject(409, 'conflict');
-        return { value: true, writes: { [roomKey(roomId)]: null, [aiKey(roomId)]: null } };
+        if (ledger?.lease?.id !== lease) reject(409, 'conflict');
+        return { value: null, writes: Object.fromEntries(bodyKeys.map(key => [key, null])) };
+      });
+      return await store.transact(keys, records => {
+        const ledger = records.get(ledgerKey(roomId)) as Ledger | undefined;
+        if (ledger?.lease?.id !== lease || bodyKeys.some(key => records.has(key) && records.get(key) !== undefined)) {
+          reject(503, 'unavailable');
+        }
+        ledger.deleted = true;
+        delete ledger.lease;
+        return { value: { deleted: true }, writes: { [ledgerKey(roomId)]: ledger } };
       });
     } catch {
       await store.transact(keys, records => {
-        operator(records, actor, clock(), true);
         const ledger = records.get(ledgerKey(roomId)) as Ledger | undefined;
-        if (!ledger?.requested || ledger.deleted) return { value: null };
+        if (ledger?.lease?.id !== lease || ledger.deleted) return { value: null };
         ledger.attempts++;
+        delete ledger.lease;
         ledger.nextAt = clock() + Math.min(day, 1000 * 2 ** Math.min(ledger.attempts, 16));
         return { value: null, writes: { [ledgerKey(roomId)]: ledger } };
       });
       reject(503, 'unavailable');
     }
-    return store.transact(keys, records => {
-      operator(records, actor, clock(), true);
-      const ledger = records.get(ledgerKey(roomId)) as Ledger | undefined;
-      if (!ledger?.requested || (records.get(roomKey(roomId)) || records.get(aiKey(roomId)))) reject(503, 'unavailable');
-      ledger.deleted = true;
-      return { value: { deleted: true }, writes: { [ledgerKey(roomId)]: ledger } };
-    });
   }
-  return { budget, deleteRoom };
+
+  async function report(actor: RequestIdentity) {
+    await store.transact([sessionKey(actor.credential)], records => {
+      operator(records, actor, clock(), false);
+      return { value: null };
+    });
+    const counts = { complete: 0, queued: 0, failed: 0, leased: 0 };
+    let cursor: string | undefined;
+    do {
+      const page = await store.listLedgers?.(cursor);
+      if (!page) break;
+      cursor = page.cursor;
+      if (!page.ids.length) continue;
+      const keys = page.ids.map(ledgerKey);
+      await store.transact([...keys, sessionKey(actor.credential)], records => {
+        const now = clock();
+        operator(records, actor, now, false);
+        // Compute a page in isolation because Firestore can rerun the transaction callback.
+        const pageCounts = { complete: 0, queued: 0, failed: 0, leased: 0 };
+        for (const key of keys) {
+          const ledger = records.get(key) as Ledger | undefined;
+          if (!ledger) continue;
+          if (ledger.deleted) pageCounts.complete++;
+          else if (ledger.requested || ledger.expires <= now) {
+            pageCounts.queued++;
+            if (ledger.attempts) pageCounts.failed++;
+            if (ledger.lease && ledger.lease.until > now) pageCounts.leased++;
+          }
+        }
+        return { value: pageCounts };
+      }).then(pageCounts => {
+        counts.complete += pageCounts.complete;
+        counts.queued += pageCounts.queued;
+        counts.failed += pageCounts.failed;
+        counts.leased += pageCounts.leased;
+      });
+    } while (cursor);
+    return { ...counts, worker: store.listLedgers ? 'enabled' : 'unavailable' };
+  }
+
+  return { budget, deleteRoom, report };
 }

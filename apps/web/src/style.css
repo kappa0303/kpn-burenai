@@ -91,3 +91,5 @@ blockquote footer { color: var(--muted); font-size: .85rem; }
   .panel[data-desktop="false"] { display: none; }
   .section { padding: 1.15rem 1.35rem; }
 }
+
+.meeting .answer, .meeting .row, .meeting .section { overflow-wrap: anywhere; }

@@ -3,7 +3,7 @@ import type { CaptionEvent } from '@kpn/contracts';
 export type State = 'prepared' | 'active' | 'paused' | 'ended' | 'quarantined';
 export type Member = { id: string; name: string; status: 'waiting' | 'approved' | 'revoked'; consentConfirmed: boolean };
 export type Summary = {
-  roomId: string; title: string; state: State; version: number; endedAt: number | null;
+  roomId: string; title: string; state: State; version: number; endedAt: number | null; expiresAt?: number; privateSaveDeadline?: number | null;
   generation: number; consentVersion: number; explained: boolean; allConsented: boolean;
   myConsent: boolean; capturing: boolean; cursor: string;
 };
@@ -18,7 +18,7 @@ export type Connection = 'checking' | 'online' | 'offline' | 'denied';
 export const pollMs = { active: 2500, hidden: 15000, ended: 15000, offline: 5000 };
 
 export class ApiError extends Error {
-  constructor(readonly status: number) { super('会議 API エラー'); }
+  constructor(readonly status: number, readonly code?: string) { super('会議 API エラー'); }
 }
 
 export async function api<T>(path: string, options: { body?: object; csrf?: string; signal?: AbortSignal } = {}): Promise<T> {
@@ -30,7 +30,10 @@ export async function api<T>(path: string, options: { body?: object; csrf?: stri
       'Content-Type': 'application/json', ...(csrf && { 'X-CSRF-Token': csrf })
     }, body: JSON.stringify(body) })
   });
-  if (!response.ok) throw new ApiError(response.status);
+  if (!response.ok) {
+    const error = await response.json().catch(() => undefined) as { error?: string } | undefined;
+    throw new ApiError(response.status, error?.error);
+  }
   return response.json() as Promise<T>;
 }
 
@@ -63,9 +66,9 @@ export function project(previous: Projection | undefined, roomId: string, update
       if (change.caption && change.cursor > after && change.cursor <= next) apply(change.caption);
     }
   }
-  const { roomId: id, title, state, version, endedAt, generation, consentVersion, explained,
+  const { roomId: id, title, state, version, endedAt, expiresAt, privateSaveDeadline, generation, consentVersion, explained,
     allConsented, myConsent, capturing, cursor: position } = update;
-  return { summary: { roomId: id, title, state, version, endedAt, generation, consentVersion,
+  return { summary: { roomId: id, title, state, version, endedAt, expiresAt, privateSaveDeadline, generation, consentVersion,
     explained, allConsented, myConsent, capturing, cursor: position }, captions: [...captions.values()] };
 }
 

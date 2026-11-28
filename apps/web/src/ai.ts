@@ -1,14 +1,14 @@
 export const supportFeatures = [
-  ['summary', 'ここまでの整理', '会場は白ホール案で進めます。参加費は見積もり待ちです。'],
+  ['recap', 'ここまでの整理', '会場は白ホール案で進めます。参加費は見積もり待ちです。'],
   ['gaps', '抜け漏れ確認', '会場の予約期限と、参加費に含める項目を確認してください。'],
-  ['open', '未解決事項', '参加費と広報担当が未確定です。'],
+  ['unresolved', '未解決事項', '参加費と広報担当が未確定です。'],
   ['perspective', '別の視点', '参加者の移動時間と会場へのアクセスも比較すると判断しやすくなります。'],
   ['ideas', 'アイデア・提案', '固定費と人数に応じた費用を分けて見積もる案があります。'],
-  ['next', '次に話すこと', '参加費の上限と、見積もりを確認する担当者を決めましょう。'],
-  ['conflicts', '矛盾確認', '会場の席数と募集人数を照合してください。'],
+  ['next-topic', '次に話すこと', '参加費の上限と、見積もりを確認する担当者を決めましょう。'],
+  ['contradictions', '矛盾確認', '会場の席数と募集人数を照合してください。'],
   ['decisions', '決定事項の確認', '白ホール案で進めることが確認されています。'],
   ['tasks', '宿題・タスクの確認', '空き状況の確認が宿題です。担当と期限は未定です。'],
-  ['closing', '会議終了前チェック', '参加費の次の確認日と、広報の担当を確認してください。']
+  ['wrap-up', '会議終了前チェック', '参加費の次の確認日と、広報の担当を確認してください。']
 ] as const;
 export type Feature = typeof supportFeatures[number][0];
 export const priority = [0, 1, 2, 5] as const;
@@ -19,17 +19,19 @@ export const aiLabel: Record<AiState, string> = {
 };
 export type Request = { requestId: string; signal: AbortSignal };
 export type Evidence = { speaker: string; excerpt: string; at: string };
-export type Answer = { state: AiState; conclusion?: string; detail?: string; evidenceId?: string };
+export type Answer = { state: AiState; conclusion?: string; detail?: string; evidenceId?: string; refs?: import('@kpn/contracts').MeetingEvidence[] };
 export const agendaStates = ['未着手', '議論中', '検討済み・結論未定', '結論確定'] as const;
 export type AgendaItem = {
   id: string; title: string; state: typeof agendaStates[number]; confirmed: boolean; suggestion?: string; issue?: string;
+  version?: number; conclusion?: string; topicIds?: string[]; evidenceId?: string;
 };
 export type Topic = { id: string; title: string; summary: string; version: number; confirmed: boolean;
-  evidenceId: string; corrected?: boolean; updatedAt: number };
-export type Timeline = { current: string; topics: Topic[]; decision: string; deferred: string; issue: string; task: string };
-export type SharedPost = { id: string; author: string; text: string; state: AiState; answer?: Answer };
-export type Minutes = { state: 'queued' | 'draft' | 'confirmed'; decision: string; task: string; assignee: string;
-  deadline: string; issue: string };
+  evidenceId?: string; corrected?: boolean; updatedAt: number };
+export type AgendaSuggestion = { text: string; state: AgendaItem["state"]; evidenceId?: string };
+export type Timeline = { agendaSuggestions?: AgendaSuggestion[]; current: string; topics: Topic[]; decision: string; deferred: string; issue: string; task: string };
+export type SharedPost = { id: string; author: string; text: string; state: AiState; answer?: Answer; needsReview?: boolean };
+export type Minutes = { state: 'queued' | 'running' | 'draft' | 'confirmed'; version: number;
+  text?: string; expiresAt?: number; failed?: boolean; refs?: import('@kpn/contracts').MeetingEvidence[] };
 
 export interface MeetingAi {
   readonly mode: 'mock' | 'connected';
@@ -39,8 +41,12 @@ export interface MeetingAi {
   support(input: Request & { feature: Feature }): Promise<Answer>;
   askPrivate(input: Request & { question: string }): Promise<Answer>;
   askShared(input: Request & { question: string; author: string }): Promise<SharedPost>;
+  shared?(request: Request): Promise<SharedPost[]>;
+  limits?(request: Request): Promise<{ stopped: boolean }>;
   share(input: Request & { text: string; author: string }): Promise<SharedPost>;
   evidence(input: Request & { id: string; scope: 'meeting' | 'private' | 'shared' }): Promise<Evidence | undefined>;
+  saveMinutes?(input: Request & { expectedVersion: number; text: string; confirmed: boolean }): Promise<Minutes>;
+  regenerateMinutes?(input: Request & { expectedVersion: number }): Promise<Minutes>;
   minutes(input: Request & { endedAt: number }): Promise<Minutes>;
 }
 
@@ -123,8 +129,8 @@ export function mockAi(initialAgenda: string[], startedAt = Date.now(), now = Da
     },
     async minutes({ endedAt, signal }) {
       signal.throwIfAborted();
-      return { state: now() < endedAt + 3000 ? 'queued' : 'draft', decision: '白ホール案で進める',
-        task: '会場の空き状況を確認する', assignee: '未確認', deadline: '未確認', issue: '参加費を確定する' };
+      return { state: now() < endedAt + 3000 ? 'queued' : 'draft', version: 1,
+        text: '# 合成議事録\n\n白ホール案で進める' };
     }
   };
 }

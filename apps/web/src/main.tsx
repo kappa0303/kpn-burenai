@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { connectedAi } from './connected-ai';
 import { Meeting } from './meeting';
+import { Operator } from './operator';
 import { api, errorText, roomPath, validRoom } from './room';
 import { useRoom } from './use-room';
 import type { Session } from './use-room';
@@ -12,11 +14,13 @@ const locator = () => new URLSearchParams(window.location.search).get('room') ??
 function Entrance({ open }: { open: (session: Session, agenda?: string[]) => void }) {
   const [mode, setMode] = useState<'guest' | 'host'>(locator() ? 'guest' : 'host');
   const [roomId, setRoomId] = useState(locator);
+  const [operatorCsrf, setOperatorCsrf] = useState('');
+  const closeOperator = useCallback(() => setOperatorCsrf(''), []);
   const [csrf, setCsrf] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const locked = useRef(false);
-  const operation = useRef<{ title: string; id: string }>(undefined);
+  const operation = useRef<{ title: string; id: string; agendaIds: Map<string, string> }>(undefined);
   const reconnectRoom = roomId.trim();
 
   async function submit(work: () => Promise<void>) {
@@ -37,6 +41,7 @@ function Entrance({ open }: { open: (session: Session, agenda?: string[]) => voi
     });
   }
 
+  if (operatorCsrf) return <Operator csrf={operatorCsrf} close={closeOperator} />;
   const roomInput = <label>会議ID<input required value={roomId} autoComplete="off" maxLength={128}
     onChange={event => setRoomId(event.target.value)} /></label>;
   return <main className="entrance">
@@ -56,15 +61,18 @@ function Entrance({ open }: { open: (session: Session, agenda?: string[]) => voi
     {mode === 'host' ? <>
       <section className="section">
         {!csrf ? <>
-          <h2>主催者ログイン</h2>
+          <h2>主催者・運用管理者ログイン</h2>
           <form className="flow" onSubmit={event => {
             event.preventDefault();
             const form = new FormData(event.currentTarget);
             const password = String(form.get('password'));
             event.currentTarget.reset();
             void submit(async () => {
-              const result = await api<{ csrf: string }>('/auth/login', { body: { email: String(form.get('email')).trim(), password } });
-              setCsrf(result.csrf);
+              const result = await api<{ csrf: string; role?: string }>('/auth/login', {
+                body: { email: String(form.get('email')).trim(), password }
+              });
+              if (result.role === 'operator') setOperatorCsrf(result.csrf);
+              else setCsrf(result.csrf);
             });
           }}>
             <label>合成アカウント<input type="email" name="email" required autoComplete="off" placeholder="host@example.invalid" /></label>
@@ -80,15 +88,23 @@ function Entrance({ open }: { open: (session: Session, agenda?: string[]) => voi
             if (!title) return;
             const agenda = String(form.get('agenda')).split('\n').map(line => line.trim()).filter(Boolean);
             void submit(async () => {
-              if (operation.current?.title !== title) operation.current = { title, id: crypto.randomUUID() };
+              if (operation.current?.title !== title) operation.current = { title, id: crypto.randomUUID(), agendaIds: new Map() };
               const result = await api<{ roomId: string; invite: string }>('/rooms', {
                 csrf, body: { title, opId: operation.current.id }
               });
-              open({ roomId: result.roomId, csrf, invite: result.invite }, agenda);
+              for (const [index, agendaTitle] of agenda.entries()) {
+                const key = JSON.stringify([index, agendaTitle]);
+                const opId = operation.current.agendaIds.get(key) ?? crypto.randomUUID();
+                operation.current.agendaIds.set(key, opId);
+                await api(roomPath(result.roomId) + '/agenda', { csrf, body: {
+                  opId, expectedVersion: 0, title: agendaTitle, status: 'pending', topicIds: [], conclusion: null, refs: []
+                } });
+              }
+              open({ roomId: result.roomId, csrf, invite: result.invite });
             });
           }}>
             <label>会議名<input name="title" required maxLength={170} /></label>
-            <label>事前議題（任意・Mock、1行に1件）<textarea name="agenda" maxLength={1000} /></label>
+            <label>事前議題（任意、1行に1件）<textarea name="agenda" maxLength={1000} /></label>
             <button disabled={busy} className="primary">会議を作成</button>
           </form>
           <button disabled={busy} onClick={() => void submit(async () => {
@@ -134,6 +150,7 @@ function Entrance({ open }: { open: (session: Session, agenda?: string[]) => voi
 
 function Connected({ session, agenda, close }: { session: Session; agenda: string[]; close: () => void }) {
   const room = useRoom(session, close);
+  const [adapter] = useState(() => connectedAi(session.roomId, room.csrf));
   useEffect(() => {
     const hide = (event: PageTransitionEvent) => { if (event.persisted) flushSync(close); };
     window.addEventListener('pagehide', hide);
@@ -149,7 +166,7 @@ function Connected({ session, agenda, close }: { session: Session; agenda: strin
       <div className="actions"><button onClick={room.reconnect}>再接続する</button>
         <button onClick={close}>入口に戻る</button></div>
     </main> : <>
-      <Meeting room={room} agendaSeed={agenda} displayName={session.displayName} />
+      <Meeting room={room} agendaSeed={agenda} displayName={session.displayName} createAdapter={() => adapter} />
       <footer className="session-bar">
         <p role="status">{room.notice || (room.connection === 'offline' ? '接続が切れました。操作を停止し、自動で復旧を試みています。' : '')}</p>
         <div className="actions"><button disabled={room.busy} onClick={room.reconnect}>接続を確認</button>

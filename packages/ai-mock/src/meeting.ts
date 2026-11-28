@@ -33,6 +33,7 @@ function generate(input: Request, scenario: Scenario): unknown {
   const queryPairs = [...query].slice(0, -1).map((char, index) => char + [...query][index + 1]);
   const questionContext = queryPairs.length ? context.filter(line =>
     queryPairs.some(pair => line.text.normalize('NFKC').includes(pair))) : [];
+  const structured = input.purpose === 'minutes';
   const periodic = input.purpose === 'summary' || input.purpose === 'timeline' || input.purpose === 'agenda';
   const items: MeetingCandidate[] = [];
   for (const line of ('question' in input ? questionContext : context).slice(-8)) {
@@ -40,8 +41,8 @@ function generate(input: Request, scenario: Scenario): unknown {
     if (!periodic && input.purpose === 'decisions' && kind !== 'decision' ||
         !periodic && input.purpose === 'tasks' && kind !== 'task' ||
         !periodic && input.purpose === 'unresolved' && kind !== 'issue' && kind !== 'deferred') continue;
-    if (periodic && !kind) continue;
-    items.push({ kind: periodic || ['decisions', 'tasks', 'unresolved'].includes(input.purpose)
+    if ((periodic || structured) && !kind) continue;
+    items.push({ kind: periodic || structured || ['decisions', 'tasks', 'unresolved'].includes(input.purpose)
       ? kind ?? 'observation' : 'observation', text: [...line.text].slice(0, 160).join(''),
     refs: [{ ...line.ref, span: { start: 0, end: [...line.text].slice(0, 160).join('').length } }],
     assigneeId: null, dueAt: null, suggestedAgendaStatus: periodic && kind === 'agenda' ?
@@ -72,7 +73,7 @@ function generate(input: Request, scenario: Scenario): unknown {
       title: [...(title || agendaTitle || sharedTopic || latest.text)].slice(0, 20).join(''),
       summary: [...latest.text].slice(0, 60).join(''), refs: [latest.ref]
     } : null,
-    items: periodic ? items : items.slice(-3)
+    items: periodic || structured ? items : items.slice(-3)
   } satisfies MeetingAiResult;
   if (scenario === 'ungrounded') {
     result.items.push({ kind: 'observation', text: '合成の架空根拠', assigneeId: null, dueAt: null, suggestedAgendaStatus: null,

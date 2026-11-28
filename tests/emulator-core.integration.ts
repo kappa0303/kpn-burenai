@@ -43,3 +43,21 @@ test('Phase 3 Firestore persists the shared cursor and idempotent publication, t
   const key = aiKey(f.roomId);
   assert.equal(await f.store.transact([key], records => ({ value: records.get(key) })), undefined);
 });
+
+test('Phase 4 maintenance recovers a queued minutes job and deletes it at the retention boundary', async () => {
+  const { coreServer } = await import('../apps/api/src/core/http');
+  const { minutesService } = await import('../apps/api/src/core/minutes');
+  const { day, minutesKey } = await import('../apps/api/src/core/rooms');
+  const f = await phaseOneFixture(firestoreStore());
+  await f.prepare();
+  await f.operate(f.host, 'state', { action: 'end' });
+  const reopened = firestoreStore();
+  const server = coreServer(reopened, { clock: f.clock, autoMaintenance: false, log: () => {} });
+  await server.runMaintenance();
+  const minutes = await minutesService(reopened, f.clock).access(f.roomId, f.host, 'read') as { state: string };
+  assert.equal(minutes.state, 'draft');
+  f.advance(7 * day);
+  await server.runMaintenance();
+  const key = minutesKey(f.roomId);
+  assert.equal(await reopened.transact([key], records => ({ value: records.get(key) })), undefined);
+});

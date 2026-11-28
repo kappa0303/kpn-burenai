@@ -9,8 +9,9 @@ import { privateMeetingAi } from './ai-private';
 import { sharedMeetingAi } from './ai-shared';
 import { captionService } from './captions';
 import { lifecycleService } from './lifecycle';
-import type { RequestIdentity } from './models';
-import { roomService, schema } from './rooms';
+import { minutesService } from './minutes';
+import type { Ledger, Room, RequestIdentity } from './models';
+import { roomService, schema, roomKeys, ledgerKey, roomKey, notify, stopCapture } from './rooms';
 import { emulatorAccount, Refused, reject } from './security';
 import type { VerifyAccount } from './security';
 import type { Store } from './store';
@@ -67,33 +68,57 @@ function send(response: ServerResponse, status: number, data: object) {
   response.end(JSON.stringify(data));
 }
 
-export function coreServer(store: Store, { clock = Date.now, account = emulatorAccount, log = safeLog }:
-  { clock?: Clock; account?: VerifyAccount; log?: SafeLogger } = {}) {
-  const rooms = roomService(store, clock, account);
+export function coreServer(store: Store, { clock = Date.now, account = emulatorAccount, log = safeLog, autoMaintenance = true, privateSaveMs = 300_000 }:
+  { clock?: Clock; account?: VerifyAccount; log?: SafeLogger; autoMaintenance?: boolean; privateSaveMs?: number } = {}) {
+  const rooms = roomService(store, clock, account, privateSaveMs);
   const captions = captionService(store, clock);
   const lifecycle = lifecycleService(store, clock);
   const privateAi = privateMeetingAi(store, clock);
   const sharedAi = sharedMeetingAi(store, clock);
-  const scheduled = new Map<string, { actor: RequestIdentity; due: number }>();
+  const minutes = minutesService(store, clock);
   let ticking = false;
+  let workerCursor: string | undefined;
   const tick = async () => {
-    if (ticking) return;
+    if (ticking || !store.listLedgers) return;
     ticking = true;
     try {
-      for (const [roomId, entry] of scheduled) {
-        if (entry.due > clock()) continue;
-        entry.due = clock() + 120_000;
+      const page = await store.listLedgers(workerCursor);
+      workerCursor = page.cursor;
+      for (const roomId of page.ids) {
         try {
-          const result = await sharedAi.runPeriodic(roomId, entry.actor);
-          if ('skipped' in result && result.skipped === 'inactive') scheduled.delete(roomId);
+          const action = await store.transact(roomKeys(roomId), records => {
+            const now = clock();
+            const ledger = records.get(ledgerKey(roomId)) as Ledger | undefined;
+            if (!ledger || ledger.deleted) return { value: 'none' };
+            if (ledger.requested || ledger.expires <= now) {
+              return { value: ledger.nextAt <= now && (!ledger.lease || ledger.lease.until <= now) ? 'delete' : 'none' };
+            }
+            const room = records.get(roomKey(roomId)) as Room | undefined;
+            if (room?.state === 'ended') return { value: 'minutes' };
+            if (room?.state !== 'active') return { value: 'none' };
+            const currentCapture = room.captures.find(capture => capture.generation === room.generation);
+            const latest = currentCapture && Object.values(currentCapture.events).reduce((seen, event) =>
+              Math.max(seen, Date.parse(event.latest.capturedAt)), room.activeSince ?? now);
+            if (currentCapture && (currentCapture.lease <= now || currentCapture.expires <= now) ||
+                room.activeSince !== undefined && now - room.activeSince >= 60 * 60_000 && !currentCapture ||
+                latest !== undefined && now - latest >= 60 * 60_000 ||
+                room.startedAt !== undefined && now - room.startedAt >= 4 * 60 * 60_000) {
+              stopCapture(room);
+              room.version++;
+              notify(room);
+              return { value: 'none', writes: { [roomKey(roomId)]: room } };
+            }
+            return { value: 'periodic' };
+          });
+          if (action === 'delete') await lifecycle.deleteRoom(undefined, roomId);
+          if (action === 'minutes') await minutes.process(roomId);
+          if (action === 'periodic') await sharedAi.runPeriodic(roomId);
         } catch (error) {
-          if (error instanceof Refused && [401, 403, 404, 410].includes(error.status)) scheduled.delete(roomId);
-          else if (!(error instanceof Refused)) log('unexpected-error');
+          if (!(error instanceof Refused)) log('unexpected-error');
         }
       }
-    } finally {
-      ticking = false;
-    }
+    } catch { log('unexpected-error'); }
+    finally { ticking = false; }
   };
   const attempts = new Map<string, { until: number; count: number }>();
 
@@ -111,6 +136,8 @@ export function coreServer(store: Store, { clock = Date.now, account = emulatorA
     const deletion = /^\/api\/admin\/deletion\/([A-Za-z0-9_-]{1,128})$/.exec(path);
     if (request.method === 'GET') {
       if (request.headers.origin && request.headers.origin !== origin) reject(403, 'forbidden');
+      if (path === '/api/admin/deletion') return lifecycle.report(identity(request));
+      if (room?.[2] === 'minutes' && !url.search) return minutes.access(room[1]!, identity(request), 'read');
       if (path === '/api/admin/budget') return lifecycle.budget(identity(request), 'view');
       if (room && (room[2] === 'status' || room[2] === 'snapshot' || room[2] === 'sync')) {
         const asOf = url.searchParams.getAll('after');
@@ -153,7 +180,7 @@ export function coreServer(store: Store, { clock = Date.now, account = emulatorA
     }
     if (path === '/api/auth/login' || path === '/api/join') {
       const { credential, csrf, ...result } = path === '/api/join' ? await rooms.join(data) : await rooms.login(data);
-      response.setHeader('Set-Cookie', `${cookie}=${credential}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=28800`);
+      response.setHeader('Set-Cookie', `${cookie}=${credential}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${path === '/api/join' ? 691200 : 28800}`);
       return { ...result, csrf };
     }
     const actor = identity(request);
@@ -165,32 +192,20 @@ export function coreServer(store: Store, { clock = Date.now, account = emulatorA
     if (path === '/api/rooms') return rooms.create(actor, data);
     if (room?.[2] === 'reconnect') {
       schema(z.strictObject({}), data);
-      const roomId = room[1]!;
-      const result = await rooms.reconnect(roomId, actor);
-      const status = await rooms.view(roomId, actor, 'status');
-      if ('state' in status && 'participation' in status && status.state === 'active' &&
-          status.participation === 'host' && (scheduled.has(roomId) || scheduled.size < 128)) {
-        scheduled.set(roomId, { actor: { credential: actor.credential, csrf: result.csrf },
-          due: scheduled.get(roomId)?.due ?? clock() + 120_000 });
-      }
-      return result;
+      return rooms.reconnect(room[1]!, actor);
     }
     if (room) {
       const [ , roomId, action ] = room;
       if (action === 'support' || action === 'shared') return sharedAi.execute(roomId!, actor, action, data);
       if (action === 'agenda' || action === 'share') return sharedAi.edit(roomId!, actor, action, data);
+      if (action === 'minutes' || action === 'minutes-regenerate') {
+        return minutes.access(roomId!, actor, action === 'minutes' ? 'edit' : 'regenerate', data);
+      }
       if (action === 'evidence') return sharedAi.read(roomId!, actor, action, data);
     }
     if (room) {
       const roomId = schema(id, room[1]);
-      const result = await rooms.mutate(roomId, actor, room[2]!, data);
-      if (room[2] === 'state' && 'state' in result) {
-        if (result.state === 'active' && !scheduled.has(roomId) && scheduled.size < 128) {
-          scheduled.set(roomId, { actor, due: clock() + 120_000 });
-        } else if (result.state !== 'active') scheduled.delete(roomId);
-      }
-      if (room[2] === 'delete') scheduled.delete(roomId);
-      return result;
+      return rooms.mutate(roomId, actor, room[2]!, data);
     }
     if (path === '/api/admin/budget/reserve') return lifecycle.budget(actor, 'reserve', data);
     if (path === '/api/admin/budget/settle') return lifecycle.budget(actor, 'settle', data);
@@ -210,7 +225,9 @@ export function coreServer(store: Store, { clock = Date.now, account = emulatorA
       }
     });
   });
-  const timer = setInterval(() => { void tick(); }, 1000).unref();
-  server.once('close', () => { clearInterval(timer); scheduled.clear(); });
-  return server;
+  if (autoMaintenance) {
+    const timer = setInterval(() => { void tick(); }, 1000).unref();
+    server.once('close', () => clearInterval(timer));
+  }
+  return Object.assign(server, { runMaintenance: tick });
 }

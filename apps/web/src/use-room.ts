@@ -8,6 +8,8 @@ const initial: View = { connection: 'checking', busy: false, notice: '' };
 type Commands = {
   act: (action: string, data?: object) => Promise<boolean>;
   reconnect: () => void;
+  refresh: () => void;
+  csrf: () => string;
 };
 
 export function useRoom(session: Session, close: () => void) {
@@ -24,6 +26,7 @@ export function useRoom(session: Session, close: () => void) {
     let running = false;
     let pending = false;
     let refreshCsrf = false;
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     function publish(update: Partial<View>) {
@@ -32,8 +35,17 @@ export function useRoom(session: Session, close: () => void) {
       setView(current);
     }
 
+    function expire() {
+      const expiresAt = current.projection?.summary.expiresAt;
+      if (expiresAt === undefined || Date.now() < expiresAt) return false;
+      setInvite(undefined);
+      publish({ status: undefined, projection: undefined, connection: 'denied', notice: '保存期限切れです。' });
+      return true;
+    }
+
     async function refresh() {
       try {
+        if (expire()) return;
         if (!navigator.onLine) throw new Error('offline');
         if (refreshCsrf) {
           refreshCsrf = false;
@@ -49,6 +61,9 @@ export function useRoom(session: Session, close: () => void) {
         identity = nextIdentity;
         const projection = await synchronize(session.roomId, current.projection, status, signal);
         publish({ status, projection, connection: navigator.onLine ? 'online' : 'offline' });
+        clearTimeout(expiryTimer);
+        const expiresAt = projection?.summary.expiresAt;
+        if (expiresAt !== undefined && !expire()) expiryTimer = setTimeout(expire, Math.max(0, expiresAt - Date.now()));
       } catch (error) {
         if (unavailable(error)) {
           setInvite(undefined);
@@ -86,11 +101,14 @@ export function useRoom(session: Session, close: () => void) {
       wake();
     }
     function resume() {
+      if (expire()) return;
       if (current.connection === 'online') publish({ connection: 'checking' });
       wake();
     }
     function visibility() { if (!document.hidden) resume(); else if (!running) schedule(); }
     commands.current = {
+      refresh: wake,
+      csrf: () => csrf,
       reconnect() {
         if (running && current.busy) return;
         refreshCsrf = true;
@@ -143,6 +161,7 @@ export function useRoom(session: Session, close: () => void) {
     return () => {
       controller.abort();
       clearTimeout(timer);
+      clearTimeout(expiryTimer);
       window.removeEventListener('offline', offline);
       window.removeEventListener('online', online);
       window.removeEventListener('pageshow', resume);
@@ -151,5 +170,7 @@ export function useRoom(session: Session, close: () => void) {
   }, [session, close]);
 
   return { ...view, invite, act: (action: string, data?: object) => commands.current?.act(action, data),
-    reconnect: () => commands.current?.reconnect() };
+    reconnect: () => commands.current?.reconnect(),
+    refresh: () => commands.current?.refresh(),
+    csrf: () => commands.current?.csrf() ?? session.csrf };
 }

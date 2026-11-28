@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { id, positive, text } from '@kpn/contracts';
 import type { Clock } from '@kpn/contracts';
+import type { MeetingAi } from './ai-state';
 import type { Store } from './store';
 import type { HostSession, Ledger, Member, RequestIdentity, Room } from './models';
 import { digest, equal, mac, publicKey, reject, token } from './security';
@@ -13,6 +14,7 @@ export const roomKey = (id: string) => `rooms/${id}`;
 export const ledgerKey = (id: string) => `ledgers/${id}`;
 export const sessionKey = (value: string) => `sessions/${digest(value)}`;
 export const aiKey = (id: string) => `meetingai/${id}`;
+export const minutesKey = (id: string) => `minutes/${id}`;
 export const roomKeys = (id: string) => [roomKey(id), ledgerKey(id)];
 
 export function schema<T extends z.ZodType>(validator: T, raw: unknown): z.output<T> {
@@ -97,7 +99,7 @@ const operation = z.strictObject({ opId: id, expectedVersion: positive, data: z.
 const inviteToken = (identity: RequestIdentity, roomId: string, opId: string) =>
   mac(identity.credential, `invite:${roomId}:${opId}`).slice(0, 32);
 
-export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAccount) {
+export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAccount, privateSaveMs = 300_000) {
   async function login(raw: unknown) {
     const input = schema(z.strictObject({ email: z.email().max(120), password: text(200) }), raw);
     const principal = await verifyAccount(input.email, input.password);
@@ -107,7 +109,7 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
     await store.transact([key], () => ({
       value: null, writes: { [key]: { principal, csrf: digest(csrf), expires: clock() + 8 * hour, revoked: false } }
     }));
-    return { credential, csrf };
+    return { credential, csrf, role: principal.role };
   }
 
   async function logout(identity: RequestIdentity) {
@@ -189,13 +191,14 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
   async function view(roomId: string, identity: RequestIdentity, kind: 'status' | 'snapshot' | 'sync', after?: string) {
     return store.transact<object>([...roomKeys(roomId), sessionKey(identity.credential)], records => {
       const now = clock();
-      const { room } = currentRoom(records, roomId, now);
+      const { room, ledger } = currentRoom(records, roomId, now);
       const actor = caller(records, room, identity, now, false);
       if (actor.member?.status === 'waiting') {
         if (kind !== 'status') reject(403, 'forbidden');
         return { value: { participation: 'waiting' } };
       }
-      const summary = { roomId, title: room.title, state: room.state, version: room.version, endedAt: room.endedAt,
+      const summary = { roomId, title: room.title, state: room.state, version: room.version, endedAt: room.endedAt, expiresAt: ledger.expires,
+        privateSaveDeadline: room.endedAt === null ? null : room.endedAt + privateSaveMs,
         generation: room.generation, consentVersion: room.consentVersion,
         explained: room.explainedVersion === room.consentVersion,
         allConsented: room.hostConsent === room.consentVersion && room.members.every(member =>
@@ -238,7 +241,9 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
     const data = schema(actions[name], input.data);
     const fingerprint = digest(JSON.stringify([name, input.expectedVersion, data]));
     const capability = name === 'invite' || name === 'pair' ? mac(identity.credential, `${name}:${roomId}:${input.opId}`).slice(0, 32) : '';
-    return store.transact<object>([...roomKeys(roomId), sessionKey(identity.credential)], records => {
+    const ending = name === 'state' && (data as z.output<typeof actions.state>).action === 'end';
+    return store.transact<object>([...roomKeys(roomId), sessionKey(identity.credential),
+      ...(ending ? [aiKey(roomId), minutesKey(roomId)] : [])], records => {
       const now = clock();
       const priorLedger = records.get(ledgerKey(roomId)) as Ledger | undefined;
       if (name === 'delete' && priorLedger?.requested) {
@@ -260,6 +265,7 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
       }
       if (room.version !== input.expectedVersion) reject(409, 'conflict');
       if (room.state === 'ended' && name !== 'delete' && name !== 'leave') reject(409, 'conflict');
+      const sideEffects: Record<string, object | null> = {};
       switch (name) {
         case 'settings':
           room.title = (data as z.output<typeof actions.settings>).title;
@@ -309,6 +315,8 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
                 room.members.some(member => member.status === 'approved' && (member.consent !== room.consentVersion ||
                   now >= member.expires))) reject(403, 'forbidden');
             room.state = 'active';
+            room.startedAt ??= now;
+            room.activeSince = now;
             ledger.generation = ++room.generation;
           } else if (transition === 'pause') {
             if (room.state !== 'active') reject(409, 'conflict');
@@ -317,9 +325,22 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
             stopCapture(room);
             room.state = 'ended';
             room.endedAt = now;
+            for (const capture of room.captures) capture.lease = Math.min(now, capture.lease);
+            const ai = records.get(aiKey(roomId)) as MeetingAi | undefined;
+            if (ai) {
+              for (const job of ai.jobs) if (job.state === 'running') {
+                job.state = 'cancelled';
+                job.reason = 'meeting-ended';
+              }
+              sideEffects[aiKey(roomId)] = ai;
+            }
+            sideEffects[minutesKey(roomId)] = { version: 1, state: 'queued' };
             room.invite.expires = now + hour;
             ledger.expires = now + 7 * day;
             ledger.nextAt = ledger.expires;
+            for (const member of room.members) {
+              if (member.status === 'approved' && member.expires > now) member.expires = ledger.expires;
+            }
           }
           break;
         }
@@ -347,7 +368,7 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
       notify(room);
       room.operations.push({ actor: actor.id, id: input.opId, hash: fingerprint, result });
       if (room.operations.length > 256) room.operations.shift();
-      return { value: output(result), writes: { [roomKey(roomId)]: room, [ledgerKey(roomId)]: ledger } };
+      return { value: output(result), writes: { ...sideEffects, [roomKey(roomId)]: room, [ledgerKey(roomId)]: ledger } };
     });
   }
 

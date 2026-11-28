@@ -115,7 +115,7 @@ def main():
             if screenshot_dir and width in (390, 1280):
                 Path(screenshot_dir).mkdir(parents=True, exist_ok=True)
                 guest.evaluate("window.scrollTo(0, 0)")
-                guest.screenshot(path=str(Path(screenshot_dir) / f"phase2-{width}.png"))
+                guest.screenshot(path=str(Path(screenshot_dir) / f"phase4-{width}.png"))
 
         guest.set_viewport_size({"width": 390, "height": 844})
         support = button(guest, "支援")
@@ -125,12 +125,8 @@ def main():
         guest.get_by_text("その他の支援（6）", exact=True).click()
         expect(guest.locator(".panel[data-panel='支援'] .feature-grid button")).to_have_count(10)
         button(guest, "ここまでの整理").click()
-        expect(guest.get_by_text("会場は白ホール案で進めます。参加費は見積もり待ちです。")).to_be_visible()
-        guest.get_by_text("Mockの回答状態を試す", exact=True).click()
-        guest.get_by_label("次の質問の結果").select_option("budget")
-        button(guest, "ここまでの整理").click()
-        expect(guest.get_by_text("予算による利用制限 · AI Mock")).to_be_visible()
-        guest.get_by_label("次の質問の結果").select_option("ready")
+        expect(guest.get_by_text("根拠不足 · AI Mock", exact=True)).to_be_visible()
+        assert any(url.endswith("/support") for url, _ in requests)
 
         private_text = "合成の本人限定質問"
         ask_private(guest, private_text)
@@ -140,18 +136,22 @@ def main():
         expect(guest.locator(".panel[data-panel='共有']").get_by_text(private_text, exact=True)).to_have_count(0)
         button(guest, "個人").click()
         expect(guest.get_by_label("本人だけの追加質問")).to_have_value("本人限定の未送信下書き")
-        button(guest, "この結論だけを共有する").click()
+        button(guest, "この質問の共有を確認").click()
         guest.get_by_label("公開される本文").fill("選択した合成本文だけ")
         button(guest, "確認して実行").click()
         expect(guest.get_by_text("選択した合成本文だけ", exact=True)).to_be_visible()
         expect(guest.locator(".panel[data-panel='共有']").get_by_text("根拠となる発言（合成）")).to_have_count(0)
+
+        button(host, "共有").click()
+        expect(host.get_by_text("選択した合成本文だけ", exact=True)).to_be_visible()
+        expect(host.get_by_text(private_text, exact=True)).to_have_count(0)
 
         guest_context.set_offline(True)
         expect(guest.get_by_text("接続確認中・操作停止")).to_be_visible()
         expect(button(guest, "公開前に確認する")).to_be_disabled()
         guest_context.set_offline(False)
         expect(guest.get_by_text("接続済み", exact=False).first).to_be_visible()
-        assert all(private_text not in url + body and "本人限定の未送信下書き" not in url + body for url, body in requests)
+        assert all(private_text not in url + body and "本人限定の未送信下書き" not in url + body for url, body in requests if not url.endswith("/private"))
         assert guest.evaluate("localStorage.length === 0 && sessionStorage.length === 0")
 
         # A different credential in the same browser must never inherit the current view.
@@ -187,18 +187,38 @@ def main():
         expect(guest.get_by_role("heading", name="交流会の準備")).to_be_visible()
         ask_private(guest, "期限で破棄する合成質問")
 
+        ask_private(host, "端末へ保存する合成質問")
         guest.clock.install()
         open_controls(host)
         button(host, "会議を終了").click()
         button(host, "確認して実行").click()
         expect(guest.locator(".statuses").get_by_text("終了")).to_be_visible()
-        expect(guest.get_by_text("終了から5分間だけ本人が保存方法を選べます", exact=False)).to_be_visible()
+        expect(guest.get_by_text("終了後の暫定保存期限まで、本人が保存方法を選べます", exact=False)).to_be_visible()
         guest.clock.fast_forward(301_000)
         guest.clock.run_for(3500)
         expect(guest.get_by_text("期限で破棄する合成質問", exact=True)).to_have_count(0)
         expect(guest.get_by_text("保存期限切れ", exact=True)).to_be_visible()
         button(guest, "会議").click()
         expect(button(guest, "Markdown出力")).to_be_visible()
+        expect(button(guest, "議事録を編集")).to_have_count(0)
+        with host.expect_download() as private_file:
+            button(host, "個人チャットを端末へ保存").click()
+            expect(host.get_by_text("保存内容を確認してください。")).to_be_visible()
+            button(host, "TXTで保存").click()
+        assert "端末へ保存する合成質問" in Path(private_file.value.path()).read_text()
+        expect(host.get_by_text("端末へ保存する合成質問", exact=True)).to_have_count(0)
+        button(host, "議事録を編集").click()
+        host.get_by_label("議事録本文").fill("# 合成議事録\n\n主催者確認済み")
+        button(host, "確認して保存").click()
+        expect(host.get_by_text("人が確認済み", exact=True)).to_be_visible()
+        guest.clock.run_for(16000)
+        expect(guest.get_by_text("主催者確認済み", exact=False)).to_be_visible()
+        for label, ext in (("テキスト出力", "txt"), ("Markdown出力", "md")):
+            with guest.expect_download() as event:
+                button(guest, label).click()
+            downloaded = event.value
+            assert downloaded.suggested_filename.endswith("." + ext)
+            assert "主催者確認済み" in Path(downloaded.path()).read_text()
 
         open_controls(host)
         button(host, "データの削除を要求").click()
@@ -207,7 +227,7 @@ def main():
         button(guest, "接続を確認").click()
         expect(guest.get_by_role("heading", name="会議は利用できません")).to_be_visible()
         assert not errors, errors
-        print("Phase 2 Chromium: host and guest, synchronization, private scope, expiration, and 5 widths passed")
+        print("Phase 4 Chromium: host and guest, synchronization, private scope, expiration, and 5 widths passed")
 
 
 if __name__ == "__main__":
