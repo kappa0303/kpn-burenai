@@ -6,9 +6,55 @@ on:
 permissions:
   contents: read
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      core: ${{ steps.filter.outputs.core }}
+      emulator: ${{ steps.filter.outputs.emulator }}
+      browser: ${{ steps.filter.outputs.browser }}
+      extension: ${{ steps.filter.outputs.extension }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            printf 'core=true\nemulator=true\nbrowser=true\nextension=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+          core=false
+          emulator=false
+          browser=false
+          extension=false
+          while IFS= read -r file; do
+            [[ -n "$file" ]] || continue
+            case "$file" in
+              package.json|package-lock.json|apps/*|packages/*|scripts/*|tests/*|firebase.json|firestore.rules|.github/workflows/mvp-p0.yml) core=true ;;
+            esac
+            case "$file" in
+              package.json|package-lock.json|apps/api/*|packages/contracts/*|scripts/emulator*|scripts/local-emulator*|tests/emulator*|tests/firestore*|firestore.rules|firebase.json) emulator=true ;;
+            esac
+            case "$file" in
+              package.json|package-lock.json|apps/web/*|apps/api/*|packages/*|tests/ui/*) browser=true ;;
+            esac
+            case "$file" in
+              prototypes/w01-p/extension/*|apps/api/*|packages/contracts/*|tests/ui/run-extension.sh|firebase.json|firestore.rules|package.json|package-lock.json|.github/workflows/mvp-p0.yml) extension=true ;;
+            esac
+          done <<< "$files"
+          printf 'core=%s\nemulator=%s\nbrowser=%s\nextension=%s\n' "$core" "$emulator" "$browser" "$extension" >> "$GITHUB_OUTPUT"
   foundation:
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         node: ['22', '24']
     steps:
@@ -23,6 +69,8 @@ jobs:
       - run: npm test
       - run: npm run build
   emulator:
+    needs: changes
+    if: needs.changes.outputs.emulator == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -38,6 +86,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run test:emulator
   browser:
+    needs: changes
+    if: needs.changes.outputs.browser == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -65,6 +115,8 @@ jobs:
           done
           python tests/ui/meeting.py
   browser-extension:
+    needs: changes
+    if: needs.changes.outputs.extension == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     strategy:
