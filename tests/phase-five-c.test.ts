@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { meetingSharedMock } from '@kpn/ai-mock';
 import { privateMeetingAi } from '../apps/api/src/core/ai-private';
 import { sharedMeetingAi } from '../apps/api/src/core/ai-shared';
-import { budgetKey } from '../apps/api/src/core/budget';
+import { budgetKey, recordSyntheticBudgetEvidence } from '../apps/api/src/core/budget';
 import { minutesService } from '../apps/api/src/core/minutes';
 import { roomKey } from '../apps/api/src/core/rooms';
 import type { Room } from '../apps/api/src/core/models';
@@ -132,6 +132,21 @@ test('Q-02 2,000 settled legacy reservations migrate and do not block the new JS
     id: 'historical-0', maximum: 250_000, purpose: 'support', rateVersion: 'mock-p3-summary'
   });
   assert.match(JSON.stringify(replay), /"status":"settled"/);
+  await recordSyntheticBudgetEvidence(f.store, {
+    reservationId: 'new-month', rateVersion: 'synthetic', kind: 'synthetic', reference: 'new-month-proof',
+    outcome: 'known', actual: 1, usageMonth: '2026-11', billingMonth: '2026-11'
+  });
+  await f.lifecycle.budget(f.operator, 'settle', {
+    id: 'new-month', operationId: 'new-month-settled', evidenceKind: 'synthetic',
+    evidenceRef: 'new-month-proof', outcome: 'known', actual: 1, confirm: true
+  });
+  f.advance(Date.parse('2026-11-30T15:00:00.000Z') - f.clock());
+  const nextOperator = await f.rooms.login({ email: 'operator@example.invalid', password: 'synthetic-password' });
+  const next = await f.lifecycle.budget(nextOperator, 'reserve', {
+    id: 'after-2001-settled', maximum: 250_000, purpose: 'support', rateVersion: 'synthetic'
+  });
+  assert.match(JSON.stringify(next), /"month":"2026-12","feature":"legacy"/);
+
 });
 
 test('P5C fixed clock: two shared service instances reserve and dispatch one periodic window', async () => {
