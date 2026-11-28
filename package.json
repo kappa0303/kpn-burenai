@@ -20,7 +20,8 @@
     "emulator:seed": "tsx scripts/emulator-data.ts seed",
     "emulator:reset": "tsx scripts/emulator-data.ts reset",
     "test:emulator": "tsx scripts/emulators.ts test",
-    "test:emulator:auth": "tsx scripts/emulators.ts test-auth"
+    "test:emulator:auth": "tsx scripts/emulators.ts test-auth",
+    "emulator:seed:core": "tsx scripts/emulator-seed-core.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.0",

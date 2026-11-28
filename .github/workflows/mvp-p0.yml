@@ -1,8 +1,8 @@
-name: MVP Phase 0
+name: MVP foundation
 on:
   pull_request:
   push:
-    branches: [main, feature/mvp-p0-foundation]
+    branches: [main, feature/mvp-p0-foundation, feature/mvp-p1-core]
 permissions:
   contents: read
 jobs:
