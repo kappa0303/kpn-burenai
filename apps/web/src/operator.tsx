@@ -10,7 +10,7 @@ const costLabels: Record<string, string> = {
 };
 type Reservation = { status: string; rateVersion: string; maximum: number; actual: number | null;
   month: string; usageMonth: string | null; billingMonth: string | null; review: boolean; evidence: string | null };
-type Deletion = { complete: number; queued: number; failed: number; leased: number; worker: string };
+type Deletion = { complete: number; queued: number; failed: number; leased: number; retry: number; credentialsDue: number; credentialsReaped: number; overdue: number; indexing: boolean; worker: string };
 const yen = (micro: number) => new Intl.NumberFormat('ja-JP', {
   style: 'currency', currency: 'JPY', maximumFractionDigits: 6
 }).format(micro / 1_000_000);
@@ -152,12 +152,15 @@ export function Operator({ csrf, close }: { csrf: string; close: () => void }) {
     </section>}
     {deletion && <section className="section">
       <h2>削除と稼働状況</h2>
-      <p>API応答あり · 削除ワーカー {deletion.worker === 'enabled' ? '有効' : '利用不可'}</p>
+      <p>合成環境 · 通常稼働 · 削除ワーカー {deletion.worker === 'enabled' ? '有効' : '利用不可'}</p>
       <dl>
-        {Object.entries({ 完了: deletion.complete, 待機中: deletion.queued,
-          '失敗・再試行待ち': deletion.failed, '処理リース保有': deletion.leased }).map(([label, value]) =>
+        {Object.entries({ '削除完了・墓標残存': deletion.complete, '削除期限到達・要求済み': deletion.queued,
+          '失敗履歴あり': deletion.failed, '再試行待ち': deletion.retry, '処理リース保有': deletion.leased,
+          '回収待ちの主催者・運用者資格': deletion.credentialsDue, '資格回収済み（現プロセス）': deletion.credentialsReaped }).map(([label, value]) =>
           <div key={label}><dt>{label}</dt><dd>{value} 件</dd></div>)}
       </dl>
+      {deletion.indexing && <p>旧レコードの索引作成中です。集計に未反映のデータがあります。</p>}
+      {deletion.overdue > 0 && <p role="alert">削除期限を1日以上過ぎた対象が {deletion.overdue} 件あります。</p>}
       <form className="flow" onSubmit={event => { event.preventDefault(); void act('retry'); }}>
         <label>期限到達または削除要求済みの会議ID<input required pattern="[A-Za-z0-9_\\-]{1,128}"
           value={roomId} onChange={event => setRoomId(event.target.value)} /></label>

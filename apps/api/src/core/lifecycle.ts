@@ -1,6 +1,6 @@
 import type { Clock } from '@kpn/contracts';
-import type { Ledger, RequestIdentity } from './models';
-import { day, hostSession, aiKey, ledgerKey, minutesKey, roomKey, roomKeys, sessionKey } from './rooms';
+import type { Ledger, RequestIdentity, Tombstone } from './models';
+import { day, hostSession, aiKey, ledgerKey, minutesKey, roomKey, roomKeys, sessionKey, deletionOwnerProof } from './rooms';
 import { reject, token } from './security';
 import { captionCollection } from './caption-storage';
 import type { Store } from './store';
@@ -24,6 +24,7 @@ export function lifecycleService(store: Store, clock: Clock) {
       if (ledger.deleted) return { value: false };
       if (!ledger.requested && !(Number.isFinite(ledger.expires) && now >= ledger.expires)) reject(409, 'conflict');
       if (now < ledger.nextAt || ledger.lease && now < ledger.lease.until) reject(429, 'limit');
+      ledger.requestedAt ??= ledger.requested ? Math.min(now, ledger.nextAt) : ledger.expires;
       ledger.requested = true;
       ledger.lease = { id: lease, until: now + 30_000 };
       return { value: true, writes: { [ledgerKey(roomId)]: ledger } };
@@ -52,9 +53,9 @@ export function lifecycleService(store: Store, clock: Clock) {
           reject(503, 'unavailable');
         }
         if ((await reads.page(collection, { limit: 1, keysOnly: true })).size) reject(503, 'unavailable');
-        ledger.deleted = true;
-        delete ledger.lease;
-        return { value: { deleted: true }, writes: { [ledgerKey(roomId)]: ledger } };
+        const tombstone: Tombstone = { deleted: true, requested: true, deletedAt: clock(),
+          generation: ledger.generation, ...(ledger.owner && { ownerProof: deletionOwnerProof(roomId, ledger.owner) }) };
+        return { value: { deleted: true }, writes: { [ledgerKey(roomId)]: tombstone } };
       });
     } catch {
       await store.transact(keys, records => {
@@ -74,38 +75,23 @@ export function lifecycleService(store: Store, clock: Clock) {
       operator(records, actor, clock(), false);
       return { value: null };
     });
-    const counts = { complete: 0, queued: 0, failed: 0, leased: 0 };
-    let cursor: string | undefined;
-    do {
-      const page = await store.listLedgers?.(cursor);
-      if (!page) break;
-      cursor = page.cursor;
-      if (!page.ids.length) continue;
-      const keys = page.ids.map(ledgerKey);
-      await store.transact([...keys, sessionKey(actor.credential)], records => {
-        const now = clock();
-        operator(records, actor, now, false);
-        // Compute a page in isolation because Firestore can rerun the transaction callback.
-        const pageCounts = { complete: 0, queued: 0, failed: 0, leased: 0 };
-        for (const key of keys) {
-          const ledger = records.get(key) as Ledger | undefined;
-          if (!ledger) continue;
-          if (ledger.deleted) pageCounts.complete++;
-          else if (ledger.requested || ledger.expires <= now) {
-            pageCounts.queued++;
-            if (ledger.attempts) pageCounts.failed++;
-            if (ledger.lease && ledger.lease.until > now) pageCounts.leased++;
-          }
-        }
-        return { value: pageCounts };
-      }).then(pageCounts => {
-        counts.complete += pageCounts.complete;
-        counts.queued += pageCounts.queued;
-        counts.failed += pageCounts.failed;
-        counts.leased += pageCounts.leased;
-      });
-    } while (cursor);
-    return { ...counts, worker: store.listLedgers ? 'enabled' : 'unavailable' };
+    const now = clock();
+    const count = store.countRetention?.bind(store);
+    const [complete, queued, failed, leased, retry, credentialsDue, overdue] = count ? await Promise.all([
+      count({ collection: 'ledgers', field: 'deletedAt', op: 'GREATER_THAN_OR_EQUAL', at: 0 }),
+      count({ collection: 'ledgers', field: 'deletionDue', op: 'LESS_THAN_OR_EQUAL', at: now }),
+      count({ collection: 'ledgers', field: 'retryDue', op: 'GREATER_THAN_OR_EQUAL', at: 0 }),
+      count({ collection: 'ledgers', field: 'leaseUntil', op: 'GREATER_THAN', at: now }),
+      count({ collection: 'ledgers', field: 'retryDue', op: 'GREATER_THAN', at: now }),
+      count({ collection: 'sessions', field: 'sessionDue', op: 'LESS_THAN_OR_EQUAL', at: now }),
+      count({ collection: 'ledgers', field: 'deletionDue', op: 'LESS_THAN_OR_EQUAL', at: now - day })
+    ]) : [0, 0, 0, 0, 0, 0, 0];
+    await store.transact([sessionKey(actor.credential)], records => {
+      operator(records, actor, clock(), false);
+      return { value: null };
+    });
+    return { complete, queued, failed, leased, retry, credentialsDue, overdue,
+      worker: store.listLedgers && count ? 'enabled' : 'unavailable' };
   }
 
   return { budget, deleteRoom, report };

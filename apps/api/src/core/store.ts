@@ -1,3 +1,4 @@
+import type { HostSession, Ledger, Tombstone } from './models';
 import type { CaptionHead } from './caption-storage';
 import { assertLocalEnvironment, local } from '../local-config';
 
@@ -12,15 +13,59 @@ export type TransactionReads = {
 };
 type Transaction<T> = (records: ReadonlyMap<string, unknown>, reads: TransactionReads) => Mutation<T> | Promise<Mutation<T>>;
 
+type RetentionField = 'sessionDue' | 'deletionDue' | 'deletedAt' | 'retryDue' | 'leaseUntil';
+type RetentionQuery = {
+  collection: 'sessions' | 'ledgers';
+  field: RetentionField;
+  op: 'LESS_THAN_OR_EQUAL' | 'GREATER_THAN_OR_EQUAL' | 'GREATER_THAN';
+  at: number;
+};
+function retentionFields(key: string, value: object): Partial<Record<RetentionField, number>> {
+  if (key.startsWith('sessions/')) {
+    const session = value as HostSession;
+    return { sessionDue: session.revoked ? 0 : session.expires };
+  }
+  if (key.startsWith('ledgers/')) {
+    const ledger = value as Ledger;
+    if (ledger.deleted) return { deletedAt: (value as Tombstone).deletedAt ?? 0 };
+    const due = ledger.requested ? ledger.requestedAt ?? ledger.nextAt : ledger.expires;
+    return { deletionDue: due, ...(ledger.attempts > 0 && { retryDue: ledger.nextAt }),
+      ...(ledger.lease && { leaseUntil: ledger.lease.until }) };
+  }
+  return {};
+}
+function matches(value: number, query: RetentionQuery) {
+  if (query.op === 'GREATER_THAN') return value > query.at;
+  return query.op === 'GREATER_THAN_OR_EQUAL' ? value >= query.at : value <= query.at;
+}
+
 export interface Store {
-  listLedgers?(cursor?: string): Promise<{ ids: string[]; cursor?: string }>;
+  dueSessions?(now: number, limit: number): Promise<string[]>;
+  dueTombstones?(cutoff: number, limit: number): Promise<string[]>;
+  listLegacySessions?(cursor?: string): Promise<{ keys: string[]; cursor?: string }>;
+  countRetention?(query: RetentionQuery): Promise<number>;
+  listLedgers?(cursor?: string): Promise<{ ids: string[]; cursor?: string; unindexed?: string[] }>;
   transact<T>(keys: string[], run: Transaction<T>): Promise<T>;
 }
 
 export function memoryStore(): Store {
   const records = new Map<string, unknown>();
   let tail: Promise<unknown> = Promise.resolve();
+  function candidates(query: RetentionQuery) {
+    return [...records.entries()].flatMap(([key, record]) => {
+      if (!key.startsWith(query.collection + '/') || !record || typeof record !== 'object') return [];
+      const value = retentionFields(key, record)[query.field];
+      return value !== undefined && matches(value, query) ? [{ key, value }] : [];
+    });
+  }
+  function due(collection: RetentionQuery['collection'], field: RetentionField, at: number, limit: number) {
+    return candidates({ collection, field, op: 'LESS_THAN_OR_EQUAL', at })
+      .sort((a, b) => a.value - b.value).slice(0, limit).map(({ key }) => key);
+  }
   return {
+    async dueSessions(now, limit) { return due('sessions', 'sessionDue', now, limit); },
+    async dueTombstones(cutoff, limit) { return due('ledgers', 'deletedAt', cutoff, limit); },
+    async countRetention(query) { return candidates(query).length; },
     async listLedgers(cursor) {
       const ids = [...records.keys()].filter(key => key.startsWith('ledgers/')).map(key => key.slice(8))
         .sort().filter(id => !cursor || id > cursor).slice(0, 50);
@@ -66,7 +111,7 @@ export function memoryStore(): Store {
 }
 
 const database = `projects/${local.projectId}/databases/(default)/documents`;
-type FirestoreDocument = { name: string; fields?: { payload?: { stringValue?: string } } };
+type FirestoreDocument = { name: string; fields?: { payload?: { stringValue?: string }; sessionDue?: { integerValue?: string }; deletionDue?: { integerValue?: string }; deletedAt?: { integerValue?: string } } };
 function decode(document: FirestoreDocument): unknown {
   const encoded = document.fields?.payload?.stringValue;
   if (typeof encoded !== 'string') throw new Error('invalid-record');
@@ -92,17 +137,52 @@ async function rpc(operation: string, body: object, parent = database) {
 
 export function firestoreStore(): Store {
   assertLocalEnvironment(process.env);
+  function queryFor({ collection, field, op, at }: RetentionQuery) {
+    return { from: [{ collectionId: collection }],
+      where: { fieldFilter: { field: { fieldPath: field }, op, value: { integerValue: String(at) } } } };
+  }
+  async function due(collection: RetentionQuery['collection'], field: RetentionField, at: number, limit: number) {
+    const results = await rpc('runQuery', { structuredQuery: {
+      ...queryFor({ collection, field, op: 'LESS_THAN_OR_EQUAL', at }),
+      select: { fields: [{ fieldPath: '__name__' }] }, orderBy: [{ field: { fieldPath: field } }], limit
+    } }) as { document?: FirestoreDocument }[];
+    return results.flatMap(({ document }) => document ? [document.name.slice(database.length + 1)] : []);
+  }
+  async function list(collection: 'ledgers' | 'sessions', cursor?: string) {
+    const query = new URLSearchParams({ pageSize: '50' });
+    if (collection === 'sessions') query.append('mask.fieldPaths', 'sessionDue');
+    else for (const field of ['deletedAt', 'deletionDue']) query.append('mask.fieldPaths', field);
+    if (cursor) query.set('pageToken', cursor);
+    const response = await fetch(`http://${local.firestoreHost}/v1/${database}/${collection}?${query}`, {
+      redirect: 'error', signal: AbortSignal.timeout(5000), headers: { Authorization: 'Bearer owner' }
+    });
+    if (!response.ok) throw new StorageError(false);
+    const page = await response.json() as { documents?: FirestoreDocument[]; nextPageToken?: string };
+    return { documents: page.documents ?? [], cursor: page.nextPageToken };
+  }
   return {
+    dueSessions: (now, limit) => due('sessions', 'sessionDue', now, limit),
+    dueTombstones: (cutoff, limit) => due('ledgers', 'deletedAt', cutoff, limit),
+    async countRetention(query) {
+      const result = await rpc('runAggregationQuery', { structuredAggregationQuery: {
+        structuredQuery: queryFor(query), aggregations: [{ alias: 'total', count: {} }]
+      } }) as { result?: { aggregateFields?: { total?: { integerValue?: string } } } }[];
+      const total = Number(result.find(item => item.result)?.result?.aggregateFields?.total?.integerValue);
+      if (!Number.isSafeInteger(total) || total < 0) throw new StorageError(false);
+      return total;
+    },
+    async listLegacySessions(cursor) {
+      const page = await list('sessions', cursor);
+      return { keys: page.documents.filter(doc => !doc.fields?.sessionDue)
+        .map(doc => doc.name.slice(database.length + 1)), cursor: page.cursor };
+    },
     async listLedgers(cursor) {
-      const query = new URLSearchParams({ pageSize: '50' });
-      query.set('mask.fieldPaths', 'placeholder');
-      if (cursor) query.set('pageToken', cursor);
-      const response = await fetch(`http://${local.firestoreHost}/v1/${database}/ledgers?${query}`, {
-        redirect: 'error', signal: AbortSignal.timeout(5000), headers: { Authorization: 'Bearer owner' }
-      });
-      if (!response.ok) throw new StorageError(false);
-      const page = await response.json() as { documents?: FirestoreDocument[]; nextPageToken?: string };
-      return { ids: (page.documents ?? []).map(doc => doc.name.split('/').at(-1)!), cursor: page.nextPageToken };
+      const page = await list('ledgers', cursor);
+      const active = page.documents.filter(doc => !doc.fields?.deletedAt?.integerValue ||
+        doc.fields.deletedAt.integerValue === '0');
+      const id = (doc: FirestoreDocument) => doc.name.split('/').at(-1)!;
+      return { ids: active.map(id), cursor: page.cursor,
+        unindexed: active.filter(doc => !doc.fields?.deletionDue).map(id) };
     },
     async transact<T>(keys: string[], run: Transaction<T>) {
       for (let attempt = 0; attempt < 5; attempt++) {
@@ -159,6 +239,9 @@ export function firestoreStore(): Store {
             if (Buffer.byteLength(payload) > 750_000) throw new Error('record-limit');
             const head = key.includes('/captionsplit/line-') ? record as CaptionHead : undefined;
             return { update: { name, fields: { payload: { stringValue: payload },
+              ...Object.fromEntries(Object.entries(retentionFields(key, record))
+                .filter(([, value]) => Number.isSafeInteger(value))
+                .map(([field, value]) => [field, { integerValue: String(value) }])),
               ...(head && { createdCursor: { integerValue: String(head.createdCursor) } }),
               ...(head?.latest.state === 'final' && { captionCursor: { integerValue: String(head.changeCursor) } })
             } } };

@@ -8,6 +8,8 @@ import type { SafeLogger } from '../http';
 import { privateMeetingAi } from './ai-private';
 import { sharedMeetingAi } from './ai-shared';
 import { captionService } from './captions';
+import { recoveryIsolationKey } from './recovery';
+import { clearRoomCredentials, retentionService } from './retention';
 import { lifecycleService } from './lifecycle';
 import { minutesService } from './minutes';
 import type { Ledger, Room, RequestIdentity } from './models';
@@ -72,37 +74,74 @@ function send(response: ServerResponse, status: number, data: object) {
 
 export function coreServer(store: Store, {
   clock = Date.now, account = emulatorAccount, log = safeLog, autoMaintenance = true, privateSaveMs = 300_000,
-  syntheticExtension = false
+  syntheticExtension = false, isolatedRecovery = false
 }: {
   clock?: Clock; account?: VerifyAccount; log?: SafeLogger; autoMaintenance?: boolean; privateSaveMs?: number;
-  syntheticExtension?: boolean;
+  syntheticExtension?: boolean; isolatedRecovery?: boolean;
 } = {}) {
   const rooms = roomService(store, clock, account, privateSaveMs, syntheticExtension);
   const captions = captionService(store, clock);
   const lifecycle = lifecycleService(store, clock);
+  const retention = retentionService(store, clock);
+  let credentialCursor: string | undefined;
+  let legacySessionsPending = Boolean(store.listLegacySessions);
+  let nextCredentialSweep = -Infinity;
+  let credentialsReaped = 0;
   const privateAi = privateMeetingAi(store, clock);
   const sharedAi = sharedMeetingAi(store, clock);
   const minutes = minutesService(store, clock);
+  let checkedIsolation: Promise<boolean> | undefined;
+  function isolated() {
+    if (isolatedRecovery) return Promise.resolve(true);
+    checkedIsolation ??= store.transact([recoveryIsolationKey], records => ({
+      value: Boolean(records.get(recoveryIsolationKey))
+    })).catch(() => {
+      checkedIsolation = undefined;
+      return true;
+    });
+    return checkedIsolation;
+  }
   let ticking = false;
+  let ledgerIndexing = Boolean(store.listLegacySessions);
   let workerCursor: string | undefined;
   const tick = async () => {
     if (ticking || !store.listLedgers) return;
     ticking = true;
     try {
+      if (await isolated()) return;
+      if (clock() >= nextCredentialSweep) {
+        nextCredentialSweep = clock() + 60_000;
+        try {
+          credentialsReaped += await retention.reapSessions();
+          if (legacySessionsPending) {
+            const migration = await retention.migrateSessions(credentialCursor);
+            credentialsReaped += migration.removed;
+            credentialCursor = migration.cursor;
+            legacySessionsPending = Boolean(credentialCursor);
+          }
+        } catch { log('unexpected-error'); }
+      }
       const page = await store.listLedgers(workerCursor);
       workerCursor = page.cursor;
+      const unindexed = new Set(page.unindexed);
       for (const roomId of page.ids) {
         try {
-          const action = await store.transact(roomKeys(roomId), records => {
+          const decision = await store.transact(roomKeys(roomId), records => {
             const now = clock();
             const ledger = records.get(ledgerKey(roomId)) as Ledger | undefined;
-            if (!ledger || ledger.deleted) return { value: 'none' };
+            if (!ledger) return { value: { action: 'none', reaped: 0 } };
+            if (ledger.deleted) return { value: { action: 'owner' in ledger ? 'retention' : 'none', reaped: 0 } };
+            const writes: Record<string, object> = {};
+            if (unindexed.has(roomId)) writes[ledgerKey(roomId)] = ledger;
             if (ledger.requested || ledger.expires <= now) {
-              return { value: ledger.nextAt <= now && (!ledger.lease || ledger.lease.until <= now) ? 'delete' : 'none' };
+              return { value: { action: ledger.nextAt <= now && (!ledger.lease || ledger.lease.until <= now) ? 'delete' : 'none', reaped: 0 }, writes };
             }
             const room = records.get(roomKey(roomId)) as Room | undefined;
-            if (room?.state === 'ended') return { value: 'minutes' };
-            if (room?.state !== 'active') return { value: 'none' };
+            if (!room || room.recoveryHold || room.state === 'quarantined') return { value: { action: 'none', reaped: 0 }, writes };
+            const reaped = clearRoomCredentials(room, now);
+            if (reaped) writes[roomKey(roomId)] = room;
+            if (room.state === 'ended') return { value: { action: 'minutes', reaped }, writes };
+            if (room.state !== 'active') return { value: { action: 'none', reaped }, writes };
             const currentCapture = room.captures.find(capture => capture.generation === room.generation);
             const latest = currentCapture && (currentCapture.lastCaptionAt ?? room.activeSince ?? now);
             if (currentCapture && (currentCapture.lease <= now || currentCapture.expires <= now) ||
@@ -113,23 +152,28 @@ export function coreServer(store: Store, {
               else stopCapture(room);
               room.version++;
               notify(room);
-              return { value: 'none', writes: { [roomKey(roomId)]: room } };
+              return { value: { action: 'none', reaped }, writes: { ...writes, [roomKey(roomId)]: room } };
             }
-            return { value: 'periodic' };
+            return { value: { action: 'periodic', reaped }, writes };
           });
+          const { action, reaped } = decision;
+          credentialsReaped += reaped;
           if (action === 'delete') await lifecycle.deleteRoom(undefined, roomId);
+          if (action === 'retention') await retention.reapRoom(roomId);
           if (action === 'minutes') await minutes.process(roomId);
           if (action === 'periodic') await sharedAi.runPeriodic(roomId);
         } catch (error) {
           if (!(error instanceof Refused)) log('unexpected-error');
         }
       }
+      if (!workerCursor) ledgerIndexing = false;
     } catch { log('unexpected-error'); }
     finally { ticking = false; }
   };
   const attempts = new Map<string, { until: number; count: number }>();
 
   async function route(request: IncomingMessage, response: ServerResponse): Promise<object> {
+    if (await isolated()) reject(503, 'unavailable');
     const target = request.url ?? '';
     if (!target.startsWith('/') || target.startsWith('//') || target.includes('\\')) reject(404, 'not-found');
     const url = new URL(target, origin);
@@ -159,7 +203,8 @@ export function coreServer(store: Store, {
     const deletion = /^\/api\/admin\/deletion\/([A-Za-z0-9_-]{1,128})$/.exec(path);
     if (request.method === 'GET') {
       if (request.headers.origin && request.headers.origin !== origin) reject(403, 'forbidden');
-      if (path === '/api/admin/deletion') return lifecycle.report(identity(request));
+      if (path === '/api/admin/deletion') return { ...await lifecycle.report(identity(request)), credentialsReaped,
+        recovery: 'normal-synthetic', indexing: ledgerIndexing || legacySessionsPending };
       if (room?.[2] === 'minutes' && !url.search) return minutes.access(room[1]!, identity(request), 'read');
       if (reservation && !url.search) return lifecycle.budget(identity(request), 'lookup', reservation[1]);
       if (path === '/api/admin/budget') return lifecycle.budget(identity(request), 'view');
@@ -252,7 +297,7 @@ export function coreServer(store: Store, {
       }
     });
   });
-  if (autoMaintenance) {
+  if (autoMaintenance && !isolatedRecovery) {
     const timer = setInterval(() => { void tick(); }, 1000).unref();
     server.once('close', () => clearInterval(timer));
   }
