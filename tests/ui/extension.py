@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import signal
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from time import monotonic, time
 from urllib.parse import parse_qs, urlparse
@@ -149,7 +150,7 @@ def http_metrics(after_ms=0):
 
 def process_sample():
     """Sample aggregate browser/driver and API memory and cumulative CPU on Linux."""
-    if os.name != "posix":
+    if sys.platform != "linux":
         return {}
     output = subprocess.check_output(["ps", "-o", "pid=,ppid=,rss=,cputimes=", "-e"], text=True)
     rows = [[int(item) for item in line.split()] for line in output.splitlines()]
@@ -233,8 +234,8 @@ def main():
                 watch_render(page)
             state_path = BASE_URL + f"api/rooms/{room}/status"
             first = context.request.get(state_path).json()
-            started = monotonic()
             pair(ext, host, room, first["generation"], first["consentVersion"], participants, args.endurance)
+            started = monotonic()
             wait_for_diagnostic(ext, "acks", expected, 75)
             if not args.endurance:
                 host.bring_to_front()
@@ -285,6 +286,7 @@ def main():
 
             if args.endurance:
                 # Wait on elapsed wall-clock time while Playwright and browser events keep flowing.
+                previous = diagnostics(ext)
                 for minutes in (30, 60, 90, 120):
                     deadline = started + minutes * 60
                     while monotonic() < deadline:
@@ -292,7 +294,9 @@ def main():
                         assert diagnostics(ext)["phase"] == "capturing"
                     sample = report(ext, started, participants, f"{minutes}min", http=http_metrics(),
                                     render=render_metrics([host, *guests]))
-                    assert sample["rotations"] > 0 and sample["leaseRenewals"] > 0
+                    for counter in ("rotations", "leaseRenewals", "acks"):
+                        assert sample[counter] > previous[counter], counter
+                    previous = sample
                 expected += 476 * participants * 3 - participants + 2
                 expect(ext.locator("#metrics")).to_contain_text(f"永続ACK {expected}", timeout=15_000)
                 assert diagnostics(ext)["observed"] == expected
