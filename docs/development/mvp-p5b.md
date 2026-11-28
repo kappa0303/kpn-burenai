@@ -51,4 +51,6 @@ Linux CI はブラウザ導入時に `--with-deps` を使う。実時間ジョ�
 | 実プロバイダー、ADC、APIキー、設定 | ローカルガードにより拒否。合成開発用シェルで実資格を外し、固定設定と [禁止変数](../../apps/api/src/local-config.ts) を確認する |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` | 任意。配布物取得経路と検証用証明書。Emulatorはローカル接続 |
 
+ポーリング比較は、`node --import tsx tests/ui/server.ts` と `npm run dev:web` を別々に起動し、`python tests/ui/polling.py` を実行する。ベースラインは別のクリーンな `38f946e` チェックアウトで起動し、Phase 5Bの同じスクリプトをループバックWebにつなぐ。各版の起動は順番に行う。[ポーリングの測定条件](../testing/mvp-p5b-cost.md)
+
 接続不可ならヘルスの `mode=local`、`ai=mock`、`extension=synthetic-p5a`、4つのポート、Auth seed、古いWebプロセスを確認する。拡張が読み込めない端末では `chrome://policy` の管理状況と Chrome 137 以上を確認し、Actions の Playwright Chromium の検証結果と区別する。Firestore JAR の取得が拒否されるときは公式配布を利用できる環境で再実行する。失敗報告には合成版、ストア、段階、エラーコード、件数、時刻を残す。本文、同意者、鍵、資格、招待値は添付しない。期限試験と削除後照合を済ませて停止する。
