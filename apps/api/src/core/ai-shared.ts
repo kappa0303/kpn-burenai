@@ -34,12 +34,18 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
   const keysFor = (roomId: string, actor: RequestIdentity) => [...requestKeys(roomId, actor), aiKey(roomId), budgetKey];
 
   function read(roomId: string, actor: RequestIdentity, action: string, raw?: unknown) {
+    if (action === 'ai-limits') {
+      return store.transact<object>([...requestKeys(roomId, actor), budgetKey], records => {
+        const now = clock();
+        eligible(records, roomId, actor, now, false);
+        return { value: aiBudgetPolicy(readBudget(records), now) };
+      });
+    }
     return store.transact<object>(keysFor(roomId, actor), async (records, reads) => {
       const now = clock();
       const { room, person } = eligible(records, roomId, actor, now, action === 'evidence');
       const state = readAi(records.get(aiKey(roomId)));
       const cursor = `${roomId}:${room.cursor}`;
-      if (action === 'ai-limits') return { value: aiBudgetPolicy(readBudget(records), now) };
       if (action === 'ai-job') {
         const job = state.jobs.find(job => job.id === schema(keyInput, raw).id);
         if (!job || job.actorId !== person.id) reject(404, 'not-found');

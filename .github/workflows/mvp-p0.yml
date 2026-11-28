@@ -2,7 +2,7 @@ name: MVP foundation
 on:
   pull_request:
   push:
-    branches: [main, feature/mvp-p0-foundation, feature/mvp-p1-core, feature/mvp-p3-ai, feature/mvp-p4-integration, feature/mvp-p4a-caption-storage]
+    branches: [main, feature/mvp-p0-foundation, feature/mvp-p1-core, feature/mvp-p3-ai, feature/mvp-p4-integration, feature/mvp-p4a-caption-storage, feature/mvp-p5a-extension, feature/mvp-p5b-integration]
 permissions:
   contents: read
 jobs:
@@ -39,7 +39,7 @@ jobs:
       - run: npm run test:emulator
   browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -64,3 +64,29 @@ jobs:
             sleep 1
           done
           python tests/ui/meeting.py
+  browser-extension:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [memory, firestore]
+        participants: [3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v4
+        if: matrix.backend == 'firestore'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --ignore-scripts
+      - run: pip install playwright==1.58.0 && python -m playwright install --with-deps chromium
+      - name: Run Chromium MV3 in the selected synthetic environment
+        run: tests/ui/run-extension.sh "${{ matrix.backend }}" --participants "${{ matrix.participants }}"

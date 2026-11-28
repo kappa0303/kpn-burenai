@@ -64,7 +64,7 @@ export function captionService(store: Store, clock: Clock) {
         room.captures.push(capture);
         notify(room);
         return { value: { credential, sessionId: capture.id, generation: capture.generation,
-          leaseUntil: capture.lease, expiresAt: capture.expires }, writes };
+          leaseUntil: capture.lease, expiresAt: capture.expires, consentVersion: room.consentVersion }, writes };
       }
       const context = (batch ?? lease)!;
       const capture = room.captures.find(item => item.id === context.sessionId && item.generation === context.generation);

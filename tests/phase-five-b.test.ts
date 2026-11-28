@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { sharedMeetingAi } from '../apps/api/src/core/ai-shared';
+import { memoryStore } from '../apps/api/src/core/store';
+import { measuredStore } from './caption-capacity';
+import { phaseOneFixture } from './p1-fixture';
+
+test('P5B 4端末の認可付き変更なしポーリングと取得連番の論理読取', async () => {
+  const { store, counts } = measuredStore(memoryStore());
+  const f = await phaseOneFixture(store);
+  const guests = await Promise.all(Array.from({ length: 3 }, () => f.join()));
+  for (const guest of guests) await f.operate(f.host, 'approve', { memberId: guest.memberId });
+  const designated = guests[0]!;
+  await f.operate(f.host, 'designate', { memberId: designated.memberId });
+  const { consentVersion } = await f.status();
+  const participants = [f.host, ...guests];
+  for (const participant of participants) await f.operate(participant, 'consent', { version: consentVersion, accept: true });
+  await f.operate(designated, 'explain', { version: consentVersion, confirmed: true });
+  await f.operate(f.host, 'state', { action: 'start' });
+  const capture = await f.pair();
+  await capture.send([capture.event()]);
+  const before = { ...counts };
+  const status = await Promise.all(participants.map(actor => f.rooms.view(f.roomId, actor, 'status')));
+  assert.equal(counts.reads - before.reads, 14);
+  assert.equal(counts.writes, before.writes);
+  assert.deepEqual(status.map(view => Object.hasOwn(view, 'captureStatus')), [true, true, false, false]);
+  assert.ok(status.every(view => (view as { cursor: string }).cursor === (status[0] as { cursor: string }).cursor));
+  const ai = sharedMeetingAi(store, f.clock);
+  const afterStatus = { ...counts };
+  for (const participant of participants) await ai.read(f.roomId, participant, 'ai-limits');
+  assert.equal(counts.reads - afterStatus.reads, 16);
+  assert.equal(counts.writes, before.writes);
+  await assert.rejects(ai.read(f.roomId, f.outsider, 'ai-limits'), { status: 403 });
+  await f.operate(f.host, 'revoke', { memberId: designated.memberId });
+  await assert.rejects(f.rooms.view(f.roomId, designated, 'status'), { status: 401 });
+});

@@ -13,7 +13,7 @@ import { phaseOneFixture } from './p1-fixture';
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 const rounded = (value: number) => Number(value.toFixed(2));
 
-function measuredStore(base: Store) {
+export function measuredStore(base: Store) {
   const counts = { transactions: 0, attempts: 0, retries: 0, failed: 0, reads: 0, missingReads: 0, writes: 0, deletes: 0 };
   const sizes = new Map<string, number>();
   const maximum: Record<string, number> = {};
@@ -251,6 +251,7 @@ export async function captionCapacity(base: Store, kind: string, size: number, c
   context.diagnostic(JSON.stringify({ kind, participants: size, syntheticMinutes: 120, accepted, revisions: accepted,
     durableAcks: accepted, savedHeads, unintendedMissing: 0, unintendedDuplicates: 0, duplicateAcks, summaries, maximumJsonBytes: maximum, meetingJsonBytes: meetingBytes,
     ...counts, deletes: counts.deletes - deleteCount, syncBytes, deletionMs,
-    batchP50ms: percentile(latencies, .5), batchP95ms: percentile(latencies, .95),
-    indexedAiContextP95ms: percentile(contextReads, .95), periodicP95ms: percentile(summaryLatencies, .95) }));
+    batchP50ms: percentile(latencies, .5), batchP95ms: percentile(latencies, .95), batchMaxMs: percentile(latencies, 1),
+    indexedAiContextP50ms: percentile(contextReads, .5), indexedAiContextP95ms: percentile(contextReads, .95),
+    indexedAiContextMaxMs: percentile(contextReads, 1), periodicP95ms: percentile(summaryLatencies, .95) }));
 }

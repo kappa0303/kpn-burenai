@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>Phase 5A 合成字幕接続</title>
+<style>
+body { font: 16px/1.55 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; color: #192532; }
+fieldset { border: 1px solid #a9b9c8; margin: 1rem 0; }
+label { display: block; margin: .5rem 0; }
+input:not([type=checkbox]) { width: min(100%, 32rem); box-sizing: border-box; }
+button { padding: .4rem .75rem; margin: .25rem .2rem .25rem 0; }
+pre { overflow-wrap: anywhere; white-space: pre-wrap; background: #edf3f8; padding: 1rem; }
+</style>
+<h1>Phase 5A 合成字幕接続 <small id="version"></small></h1>
+<p>合成データ専用。接続先は <code>http://127.0.0.1:8787</code> の Mock 会議 API です。</p>
+<p>主催者が担当者を指定し、Web で現在の同意版と説明確認を確認して会議を開始します。</p>
+<fieldset>
+  <legend>合成会議とのペアリング</legend>
+  <button id="prepare">公開鍵を生成</button>
+  <label>主催者に渡す公開鍵 <input id="publicKey" readonly></label>
+  <label>会議 ID <input id="meetingId" maxlength="128" autocomplete="off"></label>
+  <label>取得世代 <input id="generation" type="number" min="1"></label>
+  <label>同意版 <input id="consentVersion" type="number" min="1"></label>
+  <label>ペアコード <input id="code" type="password" maxlength="32" autocomplete="off"></label>
+  <button id="pair" disabled>ペアリング</button>
+</fieldset>
+<fieldset>
+  <legend>合成字幕の取得</legend>
+  <label><input id="confirmed" type="checkbox"> Web の会議・同意版と固定接続先を確認した</label>
+  <label>合成シナリオ <select id="participants"><option value="3">3 人</option><option value="4">4 人</option></select></label>
+  <label><input id="endurance" type="checkbox"> 120 分の合成耐久試験</label>
+  <button id="start" disabled>合成字幕を開始</button>
+  <button id="stop">取得を停止</button>
+  <button id="save">診断 JSON を保存</button>
+</fieldset>
+<p id="status" role="status"></p>
+<pre id="metrics"></pre>
+<script type="module" src="synthetic.js"></script>
+</html>

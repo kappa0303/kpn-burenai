@@ -259,9 +259,10 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi 
   }, [adapter, connected, viewCursor, viewRefresh]);
 
   useEffect(() => {
-    if (!connected || !adapter.limits) return;
+    if (!connected || summary?.state !== 'active' || !adapter.limits) return;
     const controller = new AbortController();
     async function refreshLimits() {
+      if (document.hidden) return;
       try {
         const result = await adapter.limits?.(requestFor(controller.signal));
         if (!controller.signal.aborted) setAiStopped(Boolean(result?.stopped));
@@ -269,8 +270,13 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi 
     }
     void refreshLimits();
     const timer = setInterval(refreshLimits, 5000);
-    return () => { controller.abort(); clearInterval(timer); };
-  }, [adapter, connected]);
+    document.addEventListener('visibilitychange', refreshLimits);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshLimits);
+    };
+  }, [adapter, connected, summary?.state]);
 
   useEffect(() => () => agendaUpdate.current?.abort(), []);
 
@@ -485,7 +491,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi 
             {projection.captions.length === 0 && <p>受信した字幕はありません。</p>}
             <ol className="list">{[...projection.captions].sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt) || a.seq - b.seq)
               .map(caption => <li key={caption.sessionId + ':' + caption.eventId}>
-                <small>{caption.speakerDisplayName ?? '話者不明'} · {clock(Date.parse(caption.capturedAt))} · 第{caption.revision}版
+                <small>{caption.speakerDisplayName ?? '話者不明'} · <time dateTime={caption.capturedAt}>{clock(Date.parse(caption.capturedAt))}</time> · 第{caption.revision}版
                   · {caption.state === 'final' ? '確定' : '暫定'}</small><p>{caption.text}</p>
               </li>)}</ol>
           </details>
