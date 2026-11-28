@@ -327,7 +327,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi 
   }
 
   async function run<T>(scope: string, state: (state: AiState) => void,
-    execute: (request: Request) => Promise<T>, commit: (result: T) => void, simulate = true, requestId = crypto.randomUUID()) {
+    execute: (request: Request) => Promise<T>, commit: (result: T) => void, simulate = true, requestId: string = crypto.randomUUID()) {
     if (!enabled) { state(stopped); return; }
     if (operations.current.has(scope)) return;
     const controller = new AbortController();
@@ -390,9 +390,16 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi 
     }, kind === 'question', opId);
   }
 
-  const privateText = privateEntries.map(entry =>
-    '質問　' + entry.question + '\n回答　' + (entry.answer.conclusion ?? aiLabel[entry.answer.state]) +
-    (entry.answer.detail ? '\n' + entry.answer.detail : '')).join('\n\n');
+  const present = (answer: Answer): Answer => answer.refs?.some(ref => !projection?.captions.some(caption =>
+    caption.sessionId === ref.sessionId && caption.eventId === ref.eventId &&
+    caption.seq === ref.seq && caption.revision === ref.revision && caption.state === 'final'))
+    ? { state: 'stopped', detail: '字幕の根拠を再確認してください。' } : answer;
+
+  const privateText = privateEntries.map(entry => {
+    const answer = present(entry.answer);
+    return '質問　' + entry.question + '\n回答　' + (answer.conclusion ?? aiLabel[answer.state]) +
+      (answer.detail ? '\n' + answer.detail : '');
+  }).join('\n\n');
 
   function savePrivate(format: 'txt' | 'md') {
     if (saveDeadline == null || Date.now() >= saveDeadline || room.connection !== 'online') return;
@@ -402,10 +409,6 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi 
   }
 
   if (!summary || !status || status.participation === 'waiting') return null;
-  const present = (answer: Answer): Answer => answer.refs?.some(ref => !projection.captions.some(caption =>
-    caption.sessionId === ref.sessionId && caption.eventId === ref.eventId &&
-    caption.seq === ref.seq && caption.revision === ref.revision && caption.state === 'final'))
-    ? { state: 'stopped', detail: '字幕の根拠を再確認してください。' } : answer;
   const topic = timeline?.topics.find(item => item.id === timeline.current);
   const liveText = room.connection === 'online' ? '接続済み' : '接続確認中・操作停止';
   const working = (state: AiState | undefined) => state === 'queued' || state === 'running';

@@ -9,7 +9,7 @@
 | Auth Emulator | 2件成功 |
 | Firestore Emulator | 未実施。公式 v1.22.0 JAR を取得できず起動に至らなかった。ActionsのEmulatorジョブにP4試験を追加 |
 | Chromium | 二つの独立コンテキストで、待機・承認・同意、停止・再開、認可付き支援・個人・共有、明示共有の同期、資格切替・会議切替、切断と復旧、本人TXT保存と選択期限切れ、議事録編集・TXT・Markdownの内容を確認。320・375・390・768・1280px |
-| npm audit | Critical 0、High 0、Moderate 14。主に firebase-tools の開発時推移依存。報告された一括修正は旧メジャーへの入れ替えを含むため見送り |
+| npm audit | Critical 0、High 0、Moderate 14。主に firebase-tools の開発時推移依存。実行時依存のみは0件。報告された一括修正は旧メジャーへの入れ替えを含むため見送り |
 
 ## 容量
 
