@@ -31,7 +31,8 @@ export type AgendaSuggestion = { text: string; state: AgendaItem["state"]; evide
 export type Timeline = { agendaSuggestions?: AgendaSuggestion[]; current: string; topics: Topic[]; decision: string; deferred: string; issue: string; task: string };
 export type SharedPost = { id: string; author: string; text: string; state: AiState; answer?: Answer; needsReview?: boolean };
 export type Minutes = { state: 'queued' | 'running' | 'draft' | 'confirmed'; version: number;
-  text?: string; expiresAt?: number; failed?: boolean; refs?: import('@kpn/contracts').MeetingEvidence[] };
+  text?: string; expiresAt?: number; failed?: boolean;
+  aiStatus?: 'refused' | 'revoked' | 'budget' | 'failed' | 'manual'; refs?: import('@kpn/contracts').MeetingEvidence[] };
 
 export interface MeetingAi {
   readonly mode: 'mock' | 'connected';

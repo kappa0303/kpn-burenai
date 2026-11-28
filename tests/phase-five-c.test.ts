@@ -72,11 +72,18 @@ test('P5C R05 designated private provider receives a per-run marker, but shared 
   }
   views.push(await f.lifecycle.budget(f.operator, 'view'), await f.lifecycle.report(f.operator));
   await f.operate(f.host, 'state', { action: 'end' });
-  const minutes = minutesService(store, f.clock);
+  let minutesInput: unknown;
+  const minutes = minutesService(store, f.clock, {
+    generateShared(input, signal) {
+      minutesInput = input;
+      return sharedProvider.generateShared(input, signal);
+    }
+  });
   await minutes.process(f.roomId);
   views.push(await minutes.access(f.roomId, f.host, 'read'));
+  assert.ok(minutesInput, 'minutes provider was called');
   for (const canary of [marker, answerMarker]) {
-    assert.ok(!JSON.stringify([views, writes]).includes(canary), 'private marker crossed a shared or durable boundary');
+    assert.ok(!JSON.stringify([views, writes, minutesInput]).includes(canary), 'private marker crossed a shared or durable boundary');
   }
 });
 

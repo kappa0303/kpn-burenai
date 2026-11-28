@@ -14,6 +14,8 @@ export type Capture = {
 export type Room = {
   captionStorage: 2;
   id: string; owner: string; creationHash: string; title: string; state: MeetingState; version: number; generation: number;
+  captureConsentVersion?: number;
+  minutesConsent?: { purpose: 'minutes'; version: number; generation: number; endedAt: number };
   consentVersion: number; hostConsent: number; endedAt: number | null; startedAt?: number; activeSince?: number; generationStartCursor?: number;
   members: Member[]; invite: { hash: string; expires: number };
   attempts: { count: number; until: number };
