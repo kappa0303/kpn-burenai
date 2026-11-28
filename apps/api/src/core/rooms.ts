@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { id, positive, text } from '@kpn/contracts';
 import type { Clock } from '@kpn/contracts';
 import type { MeetingAi } from './ai-state';
-import { captionCollection, receiptKey } from './caption-storage';
-import type { CaptionHead, Receipt } from './caption-storage';
+import { captionCollection, receiptKey, sequenceKey } from './caption-storage';
+import type { CaptionHead, Receipt, Sequence } from './caption-storage';
 import type { Store } from './store';
 import type { HostSession, Ledger, Member, RequestIdentity, Room } from './models';
 import { digest, equal, mac, publicKey, reject, token } from './security';
@@ -193,12 +193,25 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
 
   async function view(roomId: string, identity: RequestIdentity, kind: 'status' | 'snapshot' | 'sync', after?: string) {
     return store.transact<object>([...roomKeys(roomId), sessionKey(identity.credential)], async (records, reads) => {
-      const now = clock();
+      let now = clock();
       const { room, ledger } = currentRoom(records, roomId, now);
       const actor = caller(records, room, identity, now, false);
       if (actor.member?.status === 'waiting') {
         if (kind !== 'status') reject(403, 'forbidden');
         return { value: { participation: 'waiting' } };
+      }
+      const designated = actor.id === room.capturer;
+      const capture = kind === 'status' && (actor.host || designated)
+        ? room.captures.find(item => item.generation === room.generation)
+        : undefined;
+      let lastReceiptSeq: number | null = null;
+      if (capture) {
+        const key = sequenceKey(roomId, capture.id);
+        const sequence = (await reads.get([key])).get(key) as Sequence | undefined;
+        now = clock();
+        currentRoom(records, roomId, now);
+        caller(records, room, identity, now, false);
+        lastReceiptSeq = sequence?.highest || null;
       }
       const summary = { roomId, title: room.title, state: room.state, version: room.version, endedAt: room.endedAt, expiresAt: ledger.expires,
         privateSaveDeadline: room.endedAt === null ? null : room.endedAt + privateSaveMs,
@@ -248,13 +261,10 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
         });
         return { value: { ...summary, cursor: `${roomId}:${anchor}`, captions, ...(nextPage && { nextPage }) } };
       }
-      const designated = actor.id === room.capturer;
-      const capture = actor.host || designated ? room.captures.find(item => item.generation === room.generation) : undefined;
-      const receiptSeq = capture ? Object.keys(capture.receipts).reduce((max, seq) => Math.max(max, Number(seq)), 0) : 0;
       return { value: { ...summary, participation: actor.host ? 'host' : 'approved',
         ...(actor.host || designated ? { captureStatus: {
           designated, claimed: Boolean(capture), leaseUntil: summary.capturing ? capture?.lease ?? null : null,
-          lastReceiptSeq: receiptSeq || null
+          lastReceiptSeq
         } } : {}),
         ...(actor.host ? { capturerId: room.capturer, members: room.members.map(member => ({
           id: member.id, name: member.name, status: member.status,

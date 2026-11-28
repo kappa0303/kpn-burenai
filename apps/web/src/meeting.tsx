@@ -259,7 +259,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi 
   }, [adapter, connected, viewCursor, viewRefresh]);
 
   useEffect(() => {
-    if (!connected || !adapter.limits) return;
+    if (!connected || summary?.state !== 'active' || !adapter.limits) return;
     const controller = new AbortController();
     async function refreshLimits() {
       try {
@@ -270,7 +270,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi 
     void refreshLimits();
     const timer = setInterval(refreshLimits, 5000);
     return () => { controller.abort(); clearInterval(timer); };
-  }, [adapter, connected]);
+  }, [adapter, connected, summary?.state]);
 
   useEffect(() => () => agendaUpdate.current?.abort(), []);
 

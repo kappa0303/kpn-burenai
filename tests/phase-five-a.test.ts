@@ -139,6 +139,8 @@ test('P5A 拡張クライアントと実APIのHTTP接続、コミット直後の
     assert.equal(client.diagnostics().acks, 104);
     assert.equal(client.diagnostics().retries, 1);
     assert.equal(client.diagnostics().missing, 0);
+    assert.deepEqual(await f.rooms.view(f.roomId, f.host, 'status').then(status =>
+      (status as typeof saved).captureStatus.lastReceiptSeq), 104);
     const snapshot = await f.rooms.view(f.roomId, guest, 'snapshot') as { captions: { text: string }[] };
     assert.ok(snapshot.captions.some(event => event.text.includes('第二会議室')));
     await f.operate(guest, 'consent', { version: consentVersion, accept: false });
