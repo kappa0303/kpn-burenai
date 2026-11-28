@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Summary, Status } from './room';
 import type { useRoom } from './use-room';
 
@@ -17,6 +17,43 @@ export function Confirmation({ title, children, confirm, cancel, disabled }: {
   </fieldset>;
 }
 
+function CaptureControls({ room, status, summary }: {
+  room: ReturnType<typeof useRoom>; status: Exclude<Status, { participation: 'waiting' }>; summary: Summary;
+}) {
+  const [key, setKey] = useState('');
+  const [pair, setPair] = useState<{ code: string; generation: number; consentVersion: number }>();
+  const [issuing, setIssuing] = useState(false);
+  const host = status.participation === 'host';
+  const capture = status.captureStatus;
+  useEffect(() => {
+    if (!pair) return;
+    const timer = setTimeout(() => setPair(undefined), 55_000);
+    return () => clearTimeout(timer);
+  }, [pair]);
+  return <section className="flow">
+    <h3>Phase 5A 合成字幕接続</h3>
+    <p>合成データ専用 ・ 会議 ID <code>{summary.roomId}</code> ・ 取得世代 {summary.generation} ・ 同意版 {summary.consentVersion}</p>
+    <p role="status">{room.connection !== 'online' ? '接続状態を確認できません' : summary.capturing ? '取得リース有効' :
+      summary.state !== 'active' || capture?.claimed ? '停止中・再ペアリングには会議を再開して新世代を発行' : '接続待ち'}</p>
+    {capture?.leaseUntil && <p>リース期限 {new Date(capture.leaseUntil).toLocaleTimeString('ja-JP')}</p>}
+    <p>サーバー保存済みの最大連番 {capture?.lastReceiptSeq ?? '未受理'}。ACK受領時刻は拡張画面で確認できます。</p>
+    {host && summary.state === 'active' && !capture?.claimed && <form className="flow" onSubmit={async event => {
+      event.preventDefault();
+      setIssuing(true);
+      setPair(undefined);
+      try { setPair(await room.pair(key.trim())); }
+      finally { setIssuing(false); }
+    }}>
+      <label>指定担当者の公開鍵<input value={key} maxLength={59} onChange={event => setKey(event.target.value)} /></label>
+      <button disabled={issuing || room.busy || room.connection !== 'online' || !status.capturerId ||
+        !/^[A-Za-z0-9_-]{59}$/.test(key)}>ペアコードを発行</button>
+      {pair?.generation === summary.generation && pair.consentVersion === summary.consentVersion &&
+        room.connection === 'online' && <label>指定担当者に渡すペアコード<input readOnly value={pair.code} /></label>}
+    </form>}
+    {!host && <p>取得停止は拡張画面で操作し、主催者に会議の一時停止を依頼してください。</p>}
+  </section>;
+}
+
 export function RoomControls({ room, status, summary }: {
   room: ReturnType<typeof useRoom>; status: Exclude<Status, { participation: 'waiting' }>; summary: Summary;
 }) {
@@ -30,8 +67,7 @@ export function RoomControls({ room, status, summary }: {
   const disabled = room.busy || room.connection !== 'online';
   const inviteUrl = new URL('/', window.location.origin);
   inviteUrl.searchParams.set('room', summary.roomId);
-  const showExplain = !summary.explained && (!host || Boolean(status.capturerId &&
-    !status.members.some(member => member.id === status.capturerId)));
+  const showExplain = !summary.explained && status.captureStatus?.designated === true;
   async function copy(text: string) {
     try { await navigator.clipboard.writeText(text); setSharing('コピーしました。'); }
     catch { setSharing('コピーできません。表示された情報を選択してください。'); }
@@ -60,9 +96,11 @@ export function RoomControls({ room, status, summary }: {
           setExplain(false);
           void room.act('explain', { version: summary.consentVersion, confirmed: true });
         }}>担当者の確認を登録</button>
-        {!host && <small>この操作は主催者が指定した担当者に限ります。</small>}
       </div>}
     </>}
+    {status.captureStatus && !afterMeeting && <CaptureControls
+      key={`${summary.roomId}:${summary.generation}:${summary.consentVersion}:${summary.state}:${status.captureStatus.claimed}`}
+      room={room} status={status} summary={summary} />}
     {host ? <>
       {!afterMeeting && <>
         <h3>招待</h3>
