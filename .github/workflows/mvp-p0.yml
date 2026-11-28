@@ -2,7 +2,7 @@ name: MVP foundation
 on:
   pull_request:
   push:
-    branches: [main, feature/mvp-p0-foundation, feature/mvp-p1-core]
+    branches: [main, feature/mvp-p0-foundation, feature/mvp-p1-core, feature/mvp-p3-ai]
 permissions:
   contents: read
 jobs:

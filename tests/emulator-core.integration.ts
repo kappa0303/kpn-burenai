@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { firestoreStore } from '../apps/api/src/core/store';
+import { aiKey } from '../apps/api/src/core/rooms';
+import { sharedMeetingAi } from '../apps/api/src/core/ai-shared';
 import { captionService } from '../apps/api/src/core/captions';
 import { phaseOneFixture } from './p1-fixture';
 
@@ -21,4 +23,23 @@ test('Phase 1 Firestore transaction persists ACK across service instances, isola
   await f.operate(f.host, 'delete', {});
   assert.deepEqual(await f.lifecycle.deleteRoom(f.operator, f.roomId), { deleted: true });
   await assert.rejects(f.rooms.view(f.roomId, f.host, 'snapshot'), { status: 404 });
+});
+
+test('Phase 3 Firestore persists the shared cursor and idempotent publication, then deletes AI state', async () => {
+  const f = await phaseOneFixture(firestoreStore());
+  await f.prepare();
+  const pair = await f.pair();
+  await pair.send([pair.event({ state: 'final', finalReason: 'idle', text: '話題：会場。白会場に決定します。' })]);
+  const before = (await f.status()).cursor;
+  const ai = sharedMeetingAi(f.store, f.clock);
+  const result = await ai.runPeriodic(f.roomId, f.host);
+  assert.equal((result as { status: string }).status, 'complete');
+  const restarted = sharedMeetingAi(firestoreStore(), f.clock);
+  assert.deepEqual(await restarted.runPeriodic(f.roomId, f.host), result);
+  assert.match(JSON.stringify(await restarted.read(f.roomId, f.host, 'timeline')), /白会場/);
+  assert.match(JSON.stringify(await f.rooms.view(f.roomId, f.host, 'sync', before)), /"kind":"ai"/);
+  await f.operate(f.host, 'delete', {});
+  await f.lifecycle.deleteRoom(f.operator, f.roomId);
+  const key = aiKey(f.roomId);
+  assert.equal(await f.store.transact([key], records => ({ value: records.get(key) })), undefined);
 });

@@ -30,7 +30,7 @@ function verifySigned(key: string, credential: string, path: string, raw: string
   return { hash: digest(proof.nonce), expires: proof.timestamp + proofWindow };
 }
 
-function missingRanges(capture: Capture) {
+export function missingRanges(capture: Capture) {
   const seq = Object.keys(capture.receipts).map(Number).sort((a, b) => a - b);
   const missing: { from: number; to: number }[] = [];
   let prior = 0;
