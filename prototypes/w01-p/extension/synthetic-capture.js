@@ -56,7 +56,7 @@ const newMetrics = () => ({ observed: 0, revisions: 0, batches: 0, acks: 0, retr
   unconfirmed: 0, discardedUnsent: 0, rejected: 0, lastAckAt: null, lastLatencyMs: null, maxLatencyMs: null });
 
 export class SyntheticCapture {
-  constructor({ request = fetch, now = Date.now } = {}) {
+  constructor({ request = globalThis.fetch.bind(globalThis), now = Date.now } = {}) {
     this.request = request;
     this.now = now;
     this.phase = 'stopped';

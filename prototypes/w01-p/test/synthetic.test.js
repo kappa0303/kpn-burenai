@@ -186,14 +186,22 @@ test('P5A 固定API以外、合成識別子がないサーバー、誤った同�
     await assert.rejects(signedRequest(path, code, '{}', undefined, initial), { code: 'destination' });
   }
   const calls = [];
-  const wrongServer = new SyntheticCapture({ request: async url => {
+  const fetch = globalThis.fetch;
+  // Web IDL methods in Chromium require the worker global as their receiver.
+  globalThis.fetch = async function (url) {
+    assert.equal(this, globalThis);
     calls.push(url);
     return Response.json({ mode: 'local', ai: 'mock' });
-  } });
-  await wrongServer.prepare();
-  await wrongServer.pair(scope);
-  assert.deepEqual(calls, [apiOrigin + '/api/health']);
-  assert.equal(wrongServer.reason, 'destination');
+  };
+  try {
+    const wrongServer = new SyntheticCapture();
+    await wrongServer.prepare();
+    await wrongServer.pair(scope);
+    assert.deepEqual(calls, [apiOrigin + '/api/health']);
+    assert.equal(wrongServer.reason, 'destination');
+  } finally {
+    globalThis.fetch = fetch;
+  }
   const { client } = await harness(({ action }, result) =>
     action === 'claim' ? Response.json({ ...result, consentVersion: 5 }) : undefined);
   assert.equal(client.reason, 'invalid-response');
