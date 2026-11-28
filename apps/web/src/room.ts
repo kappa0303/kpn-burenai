@@ -5,13 +5,13 @@ export type Member = { id: string; name: string; status: 'waiting' | 'approved' 
 export type Summary = {
   roomId: string; title: string; state: State; version: number; endedAt: number | null; expiresAt?: number; privateSaveDeadline?: number | null;
   generation: number; consentVersion: number; explained: boolean; allConsented: boolean;
-  myConsent: boolean; capturing: boolean; cursor: string;
+  myConsent: boolean; capturing: boolean; cursor: string; aiViewCursor?: number;
 };
 export type Status = { participation: 'waiting' } | (Summary & (
   { participation: 'host'; capturerId: string | null; members: Member[] } |
   { participation: 'approved'; memberId: string }
 ));
-type Snapshot = Summary & { captions: CaptionEvent[] };
+type Snapshot = Summary & { captions: CaptionEvent[]; nextPage?: string };
 type Delta = Summary & { snapshotRequired: boolean; changes: { cursor: number; caption?: CaptionEvent }[] };
 export type Projection = { summary: Summary; captions: CaptionEvent[] };
 export type Connection = 'checking' | 'online' | 'offline' | 'denied';
@@ -52,6 +52,7 @@ export function project(previous: Projection | undefined, roomId: string, update
   const next = cursor(update);
   if (previous && (next < cursor(previous.summary) || update.version < previous.summary.version)) return previous;
   if ('changes' in update && update.snapshotRequired) throw new Error('再同期が必要です');
+  const unchanged = 'changes' in update && !update.changes.some(change => change.caption) && previous;
   const captions = new Map<string, CaptionEvent>();
   function apply(caption: CaptionEvent) {
     if (caption.meetingId !== roomId) return;
@@ -59,7 +60,7 @@ export function project(previous: Projection | undefined, roomId: string, update
     if ((captions.get(key)?.revision ?? 0) < caption.revision) captions.set(key, caption);
   }
   if ('captions' in update) update.captions.forEach(apply);
-  else {
+  else if (!unchanged) {
     previous?.captions.forEach(apply);
     const after = previous ? cursor(previous.summary) : 0;
     for (const change of update.changes) {
@@ -67,9 +68,9 @@ export function project(previous: Projection | undefined, roomId: string, update
     }
   }
   const { roomId: id, title, state, version, endedAt, expiresAt, privateSaveDeadline, generation, consentVersion, explained,
-    allConsented, myConsent, capturing, cursor: position } = update;
+    allConsented, myConsent, capturing, cursor: position, aiViewCursor } = update;
   return { summary: { roomId: id, title, state, version, endedAt, expiresAt, privateSaveDeadline, generation, consentVersion,
-    explained, allConsented, myConsent, capturing, cursor: position }, captions: [...captions.values()] };
+    explained, allConsented, myConsent, capturing, cursor: position, aiViewCursor }, captions: unchanged ? unchanged.captions : [...captions.values()] };
 }
 
 export async function synchronize(roomId: string, previous: Projection | undefined, status: Status, signal: AbortSignal) {
@@ -77,7 +78,7 @@ export async function synchronize(roomId: string, previous: Projection | undefin
   if (previous && (status.version < previous.summary.version || cursor(status) < cursor(previous.summary))) {
     throw new Error('会議の状態を再確認できませんでした');
   }
-  if (previous && status.state === 'ended' && previous.summary.cursor === status.cursor) {
+  if (previous && previous.summary.cursor === status.cursor) {
     return project(previous, roomId, { ...status, snapshotRequired: false, changes: [] });
   }
   const path = roomPath(roomId);
@@ -91,12 +92,24 @@ export async function synchronize(roomId: string, previous: Projection | undefin
       if (!(error instanceof ApiError && error.status === 400)) throw error;
     }
   }
-  const snapshot = await api<Snapshot>(path + '/snapshot', { signal });
-  if (snapshot.version < status.version || cursor(snapshot) < cursor(status)) throw new Error('同期結果が古くなりました');
-  if (previous && (snapshot.version < previous.summary.version || cursor(snapshot) < cursor(previous.summary))) {
-    throw new Error('以前の同期結果より古いスナップショットです');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const snapshot = await api<Snapshot>(path + '/snapshot', { signal });
+    if (snapshot.version < status.version || cursor(snapshot) < cursor(status) ||
+        previous && (snapshot.version < previous.summary.version || cursor(snapshot) < cursor(previous.summary))) {
+      throw new Error('同期結果が古くなりました');
+    }
+    let page = snapshot;
+    while (page.nextPage) {
+      page = await api<Snapshot>(path + '/snapshot?page=' + encodeURIComponent(page.nextPage), { signal });
+      if (page.roomId !== roomId || page.cursor !== snapshot.cursor) throw new Error('同期カーソルが無効です');
+      snapshot.captions.push(...page.captions);
+    }
+    const projected = project(previous, roomId, snapshot);
+    if (page === snapshot) return projected;
+    const delta = await api<Delta>(path + '/sync?after=' + encodeURIComponent(snapshot.cursor), { signal });
+    if (!delta.snapshotRequired) return project(projected, roomId, delta);
   }
-  return project(previous, roomId, snapshot);
+  throw new Error('同期中に字幕が更新されました');
 }
 
 export function errorText(error: unknown) {

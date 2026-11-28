@@ -18,8 +18,8 @@ test('P4 4人の合成HTTP会議、10支援、予算停止、終了、議事録�
   const writes: object[] = [];
   const logs: string[] = [];
   const store = { ...memory, transact: <T>(...args: Parameters<typeof memory.transact<T>>) =>
-    memory.transact(args[0], records => {
-      const result = args[1](records);
+    memory.transact(args[0], async (records, reads) => {
+      const result = await args[1](records, reads);
       if (result.writes) writes.push(structuredClone(result.writes));
       return result;
     }) };
@@ -167,56 +167,3 @@ test('P4 4人の合成HTTP会議、10支援、予算停止、終了、議事録�
     await new Promise<void>((resolve, fail) => server.close(error => error ? fail(error) : resolve()));
   }
 });
-
-for (const size of [3, 4]) {
-  test(`P4 120分相当 ${size}人の容量と未受理ACKの原子性`, async context => {
-    const f = await phaseOneFixture();
-    await f.prepare();
-    const capture = await f.pair();
-    let credential = capture.grant.credential;
-    const roomDocument = () => f.store.transact([roomKey(f.roomId)], records =>
-      ({ value: records.get(roomKey(f.roomId)) as Room }));
-    let rejectedAt = 0;
-    let seq = 0;
-    let batches = 0;
-    // One interleaved caption per speaker each 15 seconds, five revisions of the first row.
-    for (let second = 0; second < 7200; second += 15) {
-      const renewal = second % 90 === 0 ? 'rotate' : 'lease';
-      const parameters = { sessionId: capture.grant.sessionId, generation: capture.grant.generation };
-      const proof = capture.client.request(`/api/capture/${f.roomId}/${renewal}`, credential, parameters, f.clock());
-      const renewed = await f.captions.submit(f.roomId, renewal, credential, proof.proof, proof.raw) as { credential?: string };
-      credential = renewed.credential ?? credential;
-      const at = new Date(f.clock()).toISOString();
-      const events = Array.from({ length: size }, (_, speaker) => capture.event({
-        ...confirmedCaption, seq: ++seq, revision: speaker === 0 && second < 75 ? second / 15 + 1 : 1,
-        eventId: speaker === 0 && second < 75 ? 'long-heading' : `line-${seq}`,
-        firstSeenAt: speaker === 0 && second < 75 ? new Date(f.clock() - second * 1000).toISOString() : at,
-        capturedAt: at, speakerDisplayName: '合成話者' + speaker,
-        text: '会場と参加費の候補を確認します。'.repeat(5) + '合成の改訂 ' + seq
-      }));
-      const signed = capture.client.request(`/api/capture/${f.roomId}/batch`, credential, { ...parameters, events }, f.clock());
-      try {
-        const result = await f.captions.submit(f.roomId, 'batch', credential, signed.proof, signed.raw) as { accepted: number };
-        assert.equal(result.accepted, size);
-        batches++;
-      } catch (error) {
-        assert.equal((error as { status?: number }).status, 429);
-        rejectedAt = second;
-        const saved = (await roomDocument()).captures[0]!;
-        assert.ok(events.every(event => saved.receipts[event.seq] === undefined));
-        break;
-      }
-      f.advance(15000);
-    }
-    const saved = await roomDocument();
-    const captureRecord = saved.captures[0]!;
-    const bytes = Buffer.byteLength(JSON.stringify(saved));
-    context.diagnostic(JSON.stringify({ size, rejectedAt, batches, bytes, events: Object.keys(captureRecord.events).length,
-      revisions: Object.values(captureRecord.events).reduce((sum, event) => sum + event.revisions.length, 0),
-      acks: Object.keys(captureRecord.receipts).length, changes: saved.changes.length }));
-    assert.ok(rejectedAt > 0 && rejectedAt < 7200);
-    assert.equal(Object.keys(captureRecord.receipts).length, batches * size);
-    await f.operate(f.host, 'delete', {});
-    assert.deepEqual(await f.lifecycle.deleteRoom(f.operator, f.roomId), { deleted: true });
-  });
-}

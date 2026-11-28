@@ -1,4 +1,4 @@
-import type { CaptionAck, CaptionEvent, MeetingState } from '@kpn/contracts';
+import type { MeetingState } from '@kpn/contracts';
 import type { Principal } from './security';
 
 export type HostSession = { principal: Principal; csrf: string; expires: number; revoked: boolean };
@@ -9,18 +9,18 @@ export type Member = {
 export type Capture = {
   id: string; generation: number; key: string; credential: string; expires: number; lease: number;
   nonces: { hash: string; expires: number }[];
-  receipts: Record<string, { hash: string; ack: CaptionAck }>;
-  events: Record<string, { latest: CaptionEvent; revisions: CaptionEvent[] }>;
+  lastCaptionAt?: number;
 };
 export type Room = {
+  captionStorage: 2;
   id: string; owner: string; creationHash: string; title: string; state: MeetingState; version: number; generation: number;
-  consentVersion: number; hostConsent: number; endedAt: number | null; startedAt?: number; activeSince?: number;
+  consentVersion: number; hostConsent: number; endedAt: number | null; startedAt?: number; activeSince?: number; generationStartCursor?: number;
   members: Member[]; invite: { hash: string; expires: number };
   attempts: { count: number; until: number };
   capturer: string | null; explainedVersion: number;
   pair: { hash: string; key: string; expires: number } | null;
   captures: Capture[];
-  cursor: number; changes: { cursor: number; kind: 'state' | 'caption' | 'ai'; sessionId?: string; eventId?: string; revision?: number }[];
+  cursor: number; aiViewCursor: number; changes: { cursor: number; kind: 'state' | 'caption' | 'ai'; sessionId?: string; seq?: number }[];
   operations: { actor: string; id: string; hash: string; result: object }[];
 };
 export type Ledger = {

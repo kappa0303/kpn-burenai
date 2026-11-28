@@ -1,25 +1,70 @@
 import type { MeetingEvidence } from '@kpn/contracts';
-import { missingRanges } from './captions';
+import { captionCollection, headKey, sequenceKey } from './caption-storage';
+import type { CaptionHead, Sequence } from './caption-storage';
+import type { TransactionReads } from './store';
 import type { Room } from './models';
 import { digest } from './security';
 
 export const evidenceKey = (ref: MeetingEvidence) => [ref.sessionId, ref.eventId].join(':');
 
-export function captionContext(room: Room) {
-  return room.captures.flatMap(capture => Object.values(capture.events).flatMap(({ latest }) =>
-    latest.meetingId === room.id && latest.sessionId === capture.id && latest.state === 'final' ? [{
-      ref: { roomId: room.id, sessionId: capture.id, eventId: latest.eventId, seq: latest.seq,
-        revision: latest.revision, span: { start: 0, end: latest.text.length } },
-      text: latest.text,
-      speaker: latest.speakerDisplayName,
-      observedAt: latest.firstSeenAt,
-      generation: capture.generation,
-      hash: digest(JSON.stringify([latest.text, latest.speakerDisplayName, latest.attribution]))
-    }] : [])).sort((a, b) => a.generation - b.generation ||
-      a.observedAt.localeCompare(b.observedAt) || a.ref.seq - b.ref.seq);
+function lineFromHead(room: Room, head: CaptionHead) {
+  const { latest, generation, changeCursor } = head;
+  if (latest.meetingId !== room.id || latest.state !== 'final' ||
+      !room.captures.some(capture => capture.id === latest.sessionId && capture.generation === generation)) return [];
+  return [{
+    ref: { roomId: room.id, sessionId: latest.sessionId, eventId: latest.eventId, seq: latest.seq,
+      revision: latest.revision, span: { start: 0, end: latest.text.length } },
+    text: latest.text,
+    speaker: latest.speakerDisplayName,
+    observedAt: latest.firstSeenAt,
+    generation,
+    changeCursor,
+    hash: digest(JSON.stringify([latest.text, latest.speakerDisplayName, latest.attribution]))
+  }];
 }
 
-export type CaptionLine = ReturnType<typeof captionContext>[number];
+export type CaptionLine = ReturnType<typeof lineFromHead>[number];
+export function chronological(lines: CaptionLine[]) {
+  return lines.sort((a, b) => a.generation - b.generation ||
+    a.observedAt.localeCompare(b.observedAt) || a.ref.seq - b.ref.seq);
+}
+
+export async function recentContext(room: Room, reads: TransactionReads, limit = 128) {
+  const rows = await reads.page(captionCollection(room.id), { finalSince: 0, reverse: true, limit });
+  return chronological([...rows.values()].flatMap(row => lineFromHead(room, row as CaptionHead)));
+}
+
+export async function searchableContext(room: Room, reads: TransactionReads, query: string) {
+  if (!query) return recentContext(room, reads);
+  const lines: CaptionLine[] = [];
+  let after = 0;
+  const limit = 128;
+  for (;;) {
+    const page = await reads.page(captionCollection(room.id), { finalSince: after, limit });
+    const heads = [...page.values()] as CaptionHead[];
+    for (const head of heads) lines.push(...lineFromHead(room, head));
+    if (heads.length < limit) return chronological(lines);
+    after = heads.at(-1)!.changeCursor;
+  }
+}
+
+export async function changedContext(room: Room, reads: TransactionReads, after: number) {
+  const rows = await reads.page(captionCollection(room.id), { finalSince: after, limit: 64 });
+  return [...rows.values()].flatMap(row => lineFromHead(room, row as CaptionHead));
+}
+
+export async function referencedContext(room: Room, reads: TransactionReads,
+  refs: readonly { roomId: string; sessionId: string; eventId: string }[]) {
+  const keys = [...new Set(refs.filter(ref => ref.roomId === room.id)
+    .map(ref => headKey(room.id, ref.sessionId, ref.eventId)))];
+  const lines: CaptionLine[] = [];
+  for (let i = 0; i < keys.length; i += 100) {
+    const rows = await reads.get(keys.slice(i, i + 100));
+    for (const row of rows.values()) if (row) lines.push(...lineFromHead(room, row as CaptionHead));
+  }
+  return chronological(lines);
+}
+
 export function evidenceMatches(line: CaptionLine | undefined, ref: MeetingEvidence) {
   return !!line && line.ref.roomId === ref.roomId && line.ref.sessionId === ref.sessionId &&
     line.ref.eventId === ref.eventId && line.ref.seq === ref.seq && line.ref.revision === ref.revision &&
@@ -30,9 +75,12 @@ export function evidenceMatches(line: CaptionLine | undefined, ref: MeetingEvide
     });
 }
 
-export function gaps(room: Room) {
-  return room.captures.flatMap(capture => missingRanges(capture)
-    .map(range => ({ sessionId: capture.id, generation: capture.generation, ...range })));
+export async function gaps(room: Room, reads: TransactionReads) {
+  const rows = await reads.get(room.captures.map(capture => sequenceKey(room.id, capture.id)));
+  return room.captures.flatMap(capture => {
+    const sequence = rows.get(sequenceKey(room.id, capture.id)) as Sequence | undefined;
+    return (sequence?.missing ?? []).map(range => ({ sessionId: capture.id, generation: capture.generation, ...range }));
+  });
 }
 
 export function selectContext(lines: CaptionLine[], maxBytes: number, query = '', maxLines = 12) {

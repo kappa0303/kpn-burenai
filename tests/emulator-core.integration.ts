@@ -61,3 +61,29 @@ test('Phase 4 maintenance recovers a queued minutes job and deletes it at the re
   const key = minutesKey(f.roomId);
   assert.equal(await reopened.transact([key], records => ({ value: records.get(key) })), undefined);
 });
+
+test('Phase 4A Firestore stop and batch serialize with no receipt for rejected input', async () => {
+  const f = await phaseOneFixture(firestoreStore());
+  await f.prepare();
+  const pair = await f.pair();
+  const expectedVersion = (await f.status()).version;
+  const event = pair.event();
+  const [stopped, submitted] = await Promise.allSettled([
+    f.rooms.mutate(f.roomId, f.host, 'state', { opId: 'race-stop', expectedVersion, data: { action: 'pause' } }),
+    pair.send([event])
+  ]);
+  assert.equal(stopped.status, 'fulfilled');
+  const snapshot = await f.rooms.view(f.roomId, f.host, 'snapshot') as { captions: unknown[] };
+  if (submitted.status === 'fulfilled') {
+    assert.equal(submitted.value.accepted, 1);
+    assert.deepEqual(snapshot.captions, [event]);
+    assert.equal((await pair.send([event])).acks[0]?.status, 'duplicate');
+  } else {
+    assert.equal(submitted.reason.status, 403);
+    assert.deepEqual(snapshot.captions, []);
+    await assert.rejects(pair.send([event]), { status: 403 });
+  }
+  await assert.rejects(pair.send([pair.event({ seq: 2, revision: 2 })]), { status: 403 });
+  await f.operate(f.host, 'delete', {});
+  await f.lifecycle.deleteRoom(f.operator, f.roomId);
+});

@@ -185,8 +185,8 @@ test('P1 削除途中の障害でも遮断し、再試行で消去を確認', as
   const memory = memoryStore();
   let failDelete = true;
   const store: Store = {
-    transact: (keys, run) => memory.transact(keys, records => {
-      const outcome = run(records);
+    transact: (keys, run) => memory.transact(keys, async (records, reads) => {
+      const outcome = await run(records, reads);
       if (failDelete && Object.entries(outcome.writes ?? {}).some(([key, item]) => key.startsWith('rooms/') && item === null)) {
         failDelete = false;
         throw new Error('synthetic-fault');

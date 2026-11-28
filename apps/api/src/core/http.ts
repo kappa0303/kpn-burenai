@@ -97,8 +97,7 @@ export function coreServer(store: Store, { clock = Date.now, account = emulatorA
             if (room?.state === 'ended') return { value: 'minutes' };
             if (room?.state !== 'active') return { value: 'none' };
             const currentCapture = room.captures.find(capture => capture.generation === room.generation);
-            const latest = currentCapture && Object.values(currentCapture.events).reduce((seen, event) =>
-              Math.max(seen, Date.parse(event.latest.capturedAt)), room.activeSince ?? now);
+            const latest = currentCapture && (currentCapture.lastCaptionAt ?? room.activeSince ?? now);
             if (currentCapture && (currentCapture.lease <= now || currentCapture.expires <= now) ||
                 room.activeSince !== undefined && now - room.activeSince >= 60 * 60_000 && !currentCapture ||
                 latest !== undefined && now - latest >= 60 * 60_000 ||
@@ -140,8 +139,8 @@ export function coreServer(store: Store, { clock = Date.now, account = emulatorA
       if (room?.[2] === 'minutes' && !url.search) return minutes.access(room[1]!, identity(request), 'read');
       if (path === '/api/admin/budget') return lifecycle.budget(identity(request), 'view');
       if (room && (room[2] === 'status' || room[2] === 'snapshot' || room[2] === 'sync')) {
-        const asOf = url.searchParams.getAll('after');
-        if (room[2] === 'sync' ? asOf.length !== 1 || url.searchParams.size !== 1 : url.searchParams.size !== 0) {
+        const asOf = url.searchParams.getAll(room[2] === 'snapshot' ? 'page' : 'after');
+        if (room[2] === 'sync' ? asOf.length !== 1 || url.searchParams.size !== 1 : room[2] === 'snapshot' ? url.searchParams.size !== asOf.length || asOf.length > 1 : url.searchParams.size !== 0) {
           reject(400, 'invalid-input');
         }
         return rooms.view(room[1]!, identity(request), room[2], asOf[0]);

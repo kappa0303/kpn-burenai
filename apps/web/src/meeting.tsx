@@ -220,7 +220,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi 
   const saveDeadline = summary?.privateSaveDeadline ?? (endedAt == null ? undefined : privateDeadline(endedAt));
   const [aiStopped, setAiStopped] = useState(false);
   const [viewRefresh, setViewRefresh] = useState(0);
-  const viewCursor = summary?.cursor;
+  const viewCursor = summary?.aiViewCursor ?? summary?.cursor;
   const enabled = room.connection === 'online' && !room.busy && summary?.state === 'active' && summary.allConsented && summary.explained;
   const stopped: AiState = expired ? 'expired' : 'stopped';
 
@@ -243,7 +243,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi 
   }, [enabled, stopped, summary?.generation]);
 
   useEffect(() => {
-    if (!connected || !viewCursor) return;
+    if (!connected || viewCursor === undefined) return;
     const controller = new AbortController();
     const request = requestFor(controller.signal);
     void adapter.agenda(request).then(items => {

@@ -3,11 +3,11 @@ import { explicitShareInput, id, meetingAgendaInput, meetingEvidence, meetingSha
 import type { Clock, MeetingSharedProvider, MeetingSharedRequest } from '@kpn/contracts';
 import { meetingSharedMock } from '@kpn/ai-mock';
 import { z } from 'zod';
-import { captionContext, evidenceKey, evidenceMatches, gaps, selectContext } from './ai-context';
+import { changedContext, chronological, evidenceKey, evidenceMatches, gaps, referencedContext, searchableContext, selectContext } from './ai-context';
 import type { CaptionLine } from './ai-context';
 import { active, aiTimeout, checkVersion, eligible, readBudget, requestBase, requestKeys,
   reserveAi, runMock, settleAi } from './ai-gate';
-import { assertAiSize, foldSummary, publicOutput, readAi, validatedState } from './ai-state';
+import { assertAiSize, foldSummary, publicOutput, readAi, stateReferences, validatedState } from './ai-state';
 import type { Job, MeetingAi } from './ai-state';
 import { aiBudgetPolicy, budgetKey } from './lifecycle';
 import type { RequestIdentity, Room } from './models';
@@ -34,7 +34,7 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
   const keysFor = (roomId: string, actor: RequestIdentity) => [...requestKeys(roomId, actor), aiKey(roomId), budgetKey];
 
   function read(roomId: string, actor: RequestIdentity, action: string, raw?: unknown) {
-    return store.transact<object>(keysFor(roomId, actor), records => {
+    return store.transact<object>(keysFor(roomId, actor), async (records, reads) => {
       const now = clock();
       const { room, person } = eligible(records, roomId, actor, now, action === 'evidence');
       const state = readAi(records.get(aiKey(roomId)));
@@ -46,14 +46,20 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         const status = job.state === 'running' && job.until <= now ? 'failed' : job.state;
         return { value: { jobId: job.id, status, reason: status === 'failed' && !job.reason ? 'interrupted' : job.reason } };
       }
-      const lines = captionContext(room);
       if (action === 'evidence') {
         const ref = schema(meetingEvidence, raw);
-        const line = lines.find(line => evidenceMatches(line, ref));
+        const line = (await referencedContext(room, reads, [ref])).find(line => evidenceMatches(line, ref));
+        eligible(records, roomId, actor, clock(), true);
         if (!line) reject(404, 'not-found');
         return { value: { ref, text: line.text.slice(ref.span.start, ref.span.end),
           speakerDisplayName: line.speaker, observedAt: line.observedAt } };
       }
+      const processed = action === 'timeline' ? Object.keys(state.processed).map(key => {
+        const [sessionId, eventId] = key.split(':') as [string, string];
+        return { roomId, sessionId, eventId };
+      }) : [];
+      const lines = await referencedContext(room, reads, [...stateReferences(state, action), ...processed]);
+      eligible(records, roomId, actor, clock(), false);
       const view = validatedState(state, lines);
       const agenda = view.agenda.map(({ id, title, status, version, topicIds, refs, conclusion, needsReview }) => ({
         id, title, status, version, topicIds, needsReview,
@@ -69,7 +75,7 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
           ...topic, ...(topic.needsReview && { title: '要再確認の話題', summary: '', refs: [] }),
           intervals: topic.intervals.map(interval => ({ ...interval, ...(interval.needsReview && { refs: [] }) }))
         })), summary: view.summary, candidates: view.candidates.filter(item => !item.needsReview), agenda,
-        gaps: gaps(room), processed: lines.filter(line => state.processed[evidenceKey(line.ref)] === line.hash)
+        gaps: await gaps(room, reads), processed: lines.filter(line => state.processed[evidenceKey(line.ref)] === line.hash)
           .map(line => line.ref) } };
     });
   }
@@ -77,7 +83,7 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
   function edit(roomId: string, actor: RequestIdentity, action: 'agenda' | 'share', raw: unknown) {
     const input = action === 'agenda' ? schema(meetingAgendaInput, raw) : schema(explicitShareInput, raw);
     const fingerprint = digest(JSON.stringify([action, input]));
-    return store.transact(keysFor(roomId, actor), records => {
+    return store.transact(keysFor(roomId, actor), async (records, reads) => {
       const now = clock();
       const access = eligible(records, roomId, actor, now, true);
       const { room, person } = access;
@@ -99,7 +105,7 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         const before = state.agenda.find(item => item.id === input.agendaId);
         if (input.agendaId && !before || (before?.version ?? 0) !== input.expectedVersion) reject(409, 'conflict');
         if (!before && state.agenda.length >= 24 || state.agendaHistory.length >= 128) reject(429, 'limit');
-        const lines = captionContext(room);
+        const lines = await referencedContext(room, reads, input.refs);
         if (input.topicIds.some(id => !state.topics.some(topic => topic.id === id)) ||
             input.refs.some(ref => !lines.some(line => evidenceMatches(line, ref)))) reject(400, 'invalid-input');
         const item = { id: before?.id ?? token(), version: (before?.version ?? 0) + 1, title: input.title,
@@ -127,10 +133,10 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
       const current = currentRoom(records, roomId, now);
       return { ...current, person: { id: current.room.owner, host: true, member: null } as const };
     }
-    type Dispatch = { input: MeetingSharedRequest; jobId: string; lines: CaptionLine[]; startedAt: number };
+    type Dispatch = { input: MeetingSharedRequest; jobId: string; lines: CaptionLine[]; startedAt: number; through: number };
     type Immediate = { skipped: string } | { jobId: string; status: Job['state'] } |
       { status: 'complete'; answer: object; confirmed: object[] };
-    const start = await store.transact<Dispatch | Immediate>(keys, records => {
+    const start = await store.transact<Dispatch | Immediate>(keys, async (records, reads) => {
       const now = clock();
       const access = accessFor(records, now);
       const { room, ledger, person } = access;
@@ -148,8 +154,6 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         if (previous.fingerprint !== fingerprint) reject(409, 'conflict');
         return { value: { jobId, status: previous.state === 'running' && previous.until <= now ? 'failed' : previous.state } };
       }
-      const all = captionContext(room);
-      const gapList = gaps(room);
       if (mode === 'periodic' && !room.captures.some(capture =>
         capture.generation === room.generation && capture.lease > now && capture.expires > now)) {
         return { value: { skipped: 'capture-unavailable' } };
@@ -159,14 +163,21 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
       if (mode === 'periodic' && state.lastPeriodic !== null && now - state.lastPeriodic < policy.periodicSeconds * 1000) {
         return { value: { skipped: 'interval' } };
       }
-      const changed = all.filter(line => line.generation === room.generation &&
+      const checkpoint = Math.max(state.captionCursor ?? 0, room.generationStartCursor ?? 0);
+      const scanned = mode === 'periodic' || support && ['decisions', 'tasks', 'unresolved'].includes(support.function) ?
+        await changedContext(room, reads, checkpoint) : [];
+      const changed = scanned.filter(line => line.generation === room.generation &&
         state.processed[evidenceKey(line.ref)] !== line.hash);
-      if (mode === 'periodic' && changed.length === 0) return { value: { skipped: 'no-final-change' } };
+      if (mode === 'periodic' && changed.length === 0) {
+        if (!scanned.length) return { value: { skipped: 'no-final-change' } };
+        state.captionCursor = scanned.at(-1)!.changeCursor;
+        return { value: { skipped: 'no-final-change' }, writes: { [aiKey(roomId)]: state } };
+      }
       if (support && ['decisions', 'tasks', 'unresolved'].includes(support.function) &&
         state.summary && changed.length === 0) {
         const kinds = support.function === 'decisions' ? ['decision'] :
           support.function === 'tasks' ? ['task'] : ['issue', 'deferred'];
-        const view = validatedState(state, all);
+        const view = validatedState(state, await referencedContext(room, reads, stateReferences(state)));
         const items = view.candidates.filter(item => !item.needsReview && kinds.includes(item.kind));
         return { value: { status: 'complete', answer: { scope: 'shared', requestId, items,
           certainty: items.length ? 'limited' : 'insufficient', topic: null },
@@ -185,8 +196,16 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         .map(({ id, text }) => ({ id, text })) : [];
       const questionBytes = question ? Buffer.byteLength(JSON.stringify([question.text, history])) : 0;
       const contextBytes = Math.min(bytes, 22000 - questionBytes);
-      const lines = mode === 'periodic' ? selectContext(changed.slice(0, 8).reverse(), 12000).reverse() :
-        selectContext(all, contextBytes, question?.text ?? (support?.function === 'contradictions' ? currentTopic ?? '' : ''), count);
+      const query = question?.text ?? (support?.function === 'contradictions' ? currentTopic ?? '' : '');
+      const lines = mode === 'periodic' ? chronological(selectContext(changed.slice(0, 8).reverse(), 12000).reverse()) :
+        selectContext(await searchableContext(room, reads, query), contextBytes, query, count);
+      let through = checkpoint;
+      if (mode === 'periodic') for (const line of scanned) {
+        if (changed.includes(line) && !lines.includes(line)) break;
+        through = line.changeCursor;
+      }
+      const gapList = await gaps(room, reads);
+      active(accessFor(records, clock()), clock());
       const reservationId = token();
       const posted = question ? { id: jobId, version: 1, author: person.member?.name ?? '主催者',
         kind: 'question' as const, text: question.text, answer: null } : null;
@@ -202,12 +221,12 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
       // Support is requester-only. Its durable job contains metadata, never an answer.
       state.jobs.push(job);
       assertAiSize(state);
-      return { value: { input, jobId, lines, startedAt: now }, writes: {
+      return { value: { input, jobId, lines, startedAt: now, through }, writes: {
         [aiKey(roomId)]: state, ...sharedChanges, ...reserveAi(budget, now, reservationId, 'support', purpose)
       } };
     });
     if (!('input' in start) || !start.input || !start.lines) return start;
-    const { input, jobId, lines, startedAt } = start;
+    const { input, jobId, lines, startedAt, through } = start;
 
     function verify(records: ReadonlyMap<string, unknown>, now: number) {
       const current = accessFor(records, now);
@@ -269,7 +288,11 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         const job = state.jobs.find(job => job.id === jobId);
         if (job?.state !== 'running') reject(409, 'conflict');
         job.state = 'complete';
-        if (mode === 'periodic') foldSummary(state, output, lines, startedAt, input.generation);
+        if (mode === 'periodic') {
+          foldSummary(state, output, lines, startedAt, input.generation);
+          // Advance only over the contiguous prefix that was either already processed or selected.
+          state.captionCursor = through;
+        }
         if (question) {
           const post = state.messages.find(message => message.id === jobId);
           if (!post) reject(409, 'conflict');
