@@ -111,7 +111,12 @@ export class SyntheticCapture {
 
   async post(action, credential, raw, signal, onDispatch = () => {}) {
     const path = `/api/capture/${this.meetingId}/${action}`;
-    const init = await signedRequest(path, credential, raw, this.key, this.now());
+    let init;
+    try { init = await signedRequest(path, credential, raw, this.key, this.now()); }
+    catch (error) {
+      if (error instanceof CaptureError) throw error;
+      fail('signing');
+    }
     if (signal.aborted) fail('stopped');
     if (action !== 'claim') this.assertLive();
     onDispatch();

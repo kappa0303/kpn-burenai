@@ -77,6 +77,16 @@ def main():
             ext = context.new_page()
             ext.goto(worker.url.rsplit("/", 1)[0] + "/synthetic.html")
             expect(ext.locator("#version")).to_have_text("v0.5.0")
+            assert worker.evaluate("""async () => {
+                try {
+                    const response = await fetch('http://127.0.0.1:8787/api/health', {
+                        credentials: 'omit', redirect: 'error', cache: 'no-store'
+                    });
+                    return response.ok && (await response.json()).extension === 'synthetic-p5a';
+                } catch {
+                    return false;
+                }
+            }"""), "The service worker could not read the synthetic loopback health endpoint"
             host = context.new_page()
             link, code = create_room(host, "Phase 5A 合成接続")
             room = parse_qs(urlparse(link).query)["room"][0]

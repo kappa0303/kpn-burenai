@@ -26,6 +26,12 @@ test('P5A Chromeの取得Originは合成オプトイン・ループバック・�
       const send = (origin: string, headers: Record<string, string> = {}) => fetch(base + path, {
         method: 'POST', headers: { ...message.headers, Origin: origin, ...headers }, body: message.raw
       });
+      const preflight = await fetch(base + path, { method: 'OPTIONS', headers: {
+        Origin: extensionOrigin, 'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'authorization,content-type,x-capture-time,x-capture-nonce,x-capture-signature'
+      } });
+      assert.equal(preflight.status, syntheticExtension ? 200 : 403);
+      assert.equal(preflight.headers.get('access-control-allow-origin'), syntheticExtension ? extensionOrigin : null);
       assert.equal((await send('https://meet.google.com')).status, 403);
       assert.equal((await send('http://127.0.0.1:5173')).status, 403);
       assert.equal((await send(extensionOrigin, { Cookie: 'synthetic=x' })).status, 403);

@@ -19,7 +19,7 @@ const reasons = {
   size: 'サイズ上限', missing: '欠損を検出しました', destination: '合成接続先を確認できません',
   scope: '接続する会議を確認できません', conflict: '連番・改訂・署名の競合',
   'invalid-response': 'サーバー応答を検証できません', 'invalid-input': '入力を検証できません',
-  'key-failed': '公開鍵を生成できません', internal: '処理を確認できません'
+  'key-failed': '公開鍵を生成できません', signing: '署名を作成できません', internal: '処理を確認できません'
 };
 let diagnostics;
 let busy = false;
