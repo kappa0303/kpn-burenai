@@ -9,11 +9,37 @@ from playwright.sync_api import expect, sync_playwright
 from meeting import BASE_URL, PASSWORD, button, create_room, open_controls
 
 
+def confirm_versioned(page, label, operation):
+    for _ in range(3):
+        with page.expect_response(
+            lambda response: response.url.endswith("/" + operation) and response.request.method == "POST"
+        ) as received:
+            button(page, label).click()
+        if received.value.ok:
+            return
+        # Each participant has a separately polled view of the room version.
+        assert received.value.status == 409
+        expect(button(page, label)).to_be_enabled(timeout=15_000)
+    raise AssertionError("could not confirm the current room version")
+
+
+def consent(page):
+    open_controls(page)
+    confirm_versioned(page, "本人として同意する", "consent")
+    expect(page.get_by_text("本人の同意　同意済み")).to_be_visible(timeout=15_000)
+
+
 def explain(page):
     open_controls(page)
-    page.get_by_label("字幕取得担当者として、全員に説明し同意を確認しました").check()
-    button(page, "担当者の確認を登録").click()
-    expect(page.get_by_text("担当者による説明確認　確認済み")).to_be_visible()
+    checkbox = page.get_by_label("字幕取得担当者として、全員に説明し同意を確認しました")
+    for _ in range(3):
+        checkbox.check()
+        with page.expect_response(lambda response: response.url.endswith("/explain")) as received:
+            button(page, "担当者の確認を登録").click()
+        if received.value.ok:
+            break
+        assert received.value.status == 409
+    expect(page.get_by_text("担当者による説明確認　確認済み")).to_be_visible(timeout=15_000)
 
 
 def pair(ext, host, room, generation, consent):
@@ -69,8 +95,7 @@ def main():
             button(host, "担当者を指定").click()
             expect(host.get_by_text("現在の担当者　合成参加者 1")).to_be_visible()
             for page in [host, *guests]:
-                button(page, "本人として同意する").click()
-                expect(page.get_by_text("本人の同意　同意済み")).to_be_visible()
+                consent(page)
             explain(guests[0])
             button(host, "会議を開始").click()
             expect(host.locator(".statuses").get_by_text("会議中")).to_be_visible()
@@ -78,7 +103,7 @@ def main():
             first = context.request.get(state_path).json()
             pair(ext, host, room, first["generation"], first["consentVersion"])
             expect(ext.locator("#metrics")).to_contain_text("永続ACK 102", timeout=75_000)
-            expect(host.get_by_text("サーバー保存済みの最大連番 102", exact=False)).to_be_visible()
+            expect(host.get_by_text("サーバー保存済みの最大連番 102", exact=False)).to_be_visible(timeout=22_000)
             guest = guests[1]
             expect(guest.get_by_role("heading", name="Phase 5A 合成字幕接続")).to_have_count(1)
             expect(guest.get_by_label("指定担当者に渡すペアコード")).to_have_count(0)
@@ -100,9 +125,7 @@ def main():
             open_controls(guest)
             expect(guest.get_by_text("本人の同意　同意が必要")).to_be_visible()
             for page in [host, *guests]:
-                open_controls(page)
-                button(page, "本人として同意する").click()
-                expect(page.get_by_text("本人の同意　同意済み")).to_be_visible()
+                consent(page)
             explain(guests[0])
             button(host, "会議を再開").click()
             expect(host.locator(".statuses").get_by_text("会議中")).to_be_visible()

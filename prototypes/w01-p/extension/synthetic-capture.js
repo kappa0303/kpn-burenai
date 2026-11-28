@@ -115,11 +115,12 @@ export class SyntheticCapture {
     if (signal.aborted) fail('stopped');
     if (action !== 'claim') this.assertLive();
     onDispatch();
+    const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
     let response;
     try {
       response = await this.request(apiOrigin + path, {
         ...init, method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(3000)])
+        signal: requestSignal
       });
     } catch { fail('connection'); }
     if (signal.aborted) fail('stopped');
@@ -127,7 +128,11 @@ export class SyntheticCapture {
     if (!response.ok) fail(({ 400: 'invalid-input', 401: 'credential', 403: 'forbidden', 404: 'scope',
       409: 'conflict', 410: 'expired', 413: 'size', 429: 'capacity' })[response.status] ?? 'invalid-response');
     try { return await response.json(); }
-    catch { fail('invalid-response'); }
+    catch (error) {
+      if (signal.aborted) fail('stopped');
+      if (requestSignal.aborted || error instanceof TypeError || error?.name === 'AbortError') fail('connection');
+      fail('invalid-response');
+    }
   }
 
   checkDeadlines(result, sentAt, rotated) {

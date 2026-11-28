@@ -3,7 +3,7 @@
 ## Phase 4A 統合
 
 1. Phase 4Aのレビュー済み固定コミットを統合用ブランチに取り込む。`apps/api/src/core/captions.ts` の `claim.consentVersion`、`claim`・`lease`・`rotate`・`batch` のパス、署名とACKを維持する。字幕保存はPhase 4Aの方式とする。
-2. `apps/api/src/core/rooms.ts` の主催者・担当専用 `status.captureStatus` のリースと最大保存連番を、分割後の取得セッションとACKに接続する。合成オプトイン時の一時停止・保守停止による同意版の更新も保つ。競合候補は同ファイル、`captions.ts`、`http.ts` の受信・保守走査、CI。
+2. `apps/api/src/core/rooms.ts` の主催者・担当専用 `status.captureStatus` のリースと最大保存連番を、分割後の取得セッションとACKに接続する。合成オプトイン時の一時停止・保守停止による同意版の更新も保つ。Phase 4A [PR #14](https://github.com/kappa0303/kpn-burenai/pull/14) の `978bf19` と試験マージを比較した結果、テキスト競合は `.github/workflows/mvp-p0.yml`。両工程の試験を残す。`captions.ts`、`http.ts`、`rooms.ts`、`apps/web/src/room.ts` は自動統合できるが、分割後の `rooms.ts` は `capture.receipts` を読めない。認可付き読み取りで `sequenceKey(...).highest` に接続する。
 3. Auth/Firestore Emulatorと実Chromium拡張で短時間の3人・4人シナリオを実行する。受理と停止の原子性、コミット直後のACK喪失、資格交換、古い世代、同一連番の衝突、逆順・訂正・容量拒否、ページ境界、欠損・削除中の再公開拒否を検証する。
 4. 3人・4人を各120分相当に高速再生し、別に実時間120分を試験する。52秒以上の同一行改訂を混ぜ、意図しない欠損と未受理を各ゼロとする。30分ごとのCPU・メモリ・保留量、文書とトランザクション読書量、ACK遅延、同期・削除時間を記録する。既存上限は3人29分30秒、4人22分。[既存の測定と削除要件](mvp-p5-meet.md)
 

@@ -88,20 +88,27 @@ test('P5A 52秒・90観測、確定と訂正、同名同文・話者不明を3�
 });
 
 test('P5A ACK喪失は同一バイト・新nonceで再送し、永続ACKまで未確認', async () => {
-  let lost = false;
-  const { client, requests, advance } = await harness(({ action }) => {
-    if (action === 'batch' && !lost) { lost = true; throw new Error('dropped response'); }
-  });
-  await advance(10_000);
-  assert.equal(client.diagnostics().delivery, 'retry-wait');
-  assert.equal(client.diagnostics().acks, 0);
-  assert.ok(client.diagnostics().awaiting > 0);
-  await advance(1000);
-  const [first, retry] = requests.filter(request => request.action === 'batch');
-  assert.equal(first.raw, retry.raw);
-  assert.notEqual(first.headers['X-Capture-Nonce'], retry.headers['X-Capture-Nonce']);
-  assert.equal(client.diagnostics().acks, first.data.events.length);
-  assert.equal(client.diagnostics().retries, 1);
+  for (const duringBody of [false, true]) {
+    let lost = false;
+    const { client, requests, advance } = await harness(({ action }) => {
+      if (action !== 'batch' || lost) return;
+      lost = true;
+      if (!duringBody) throw new Error('dropped response');
+      return new Response(new ReadableStream({
+        start(controller) { controller.error(new TypeError('connection interrupted during response body')); }
+      }));
+    });
+    await advance(10_000);
+    assert.equal(client.diagnostics().delivery, 'retry-wait');
+    assert.equal(client.diagnostics().acks, 0);
+    assert.ok(client.diagnostics().awaiting > 0);
+    await advance(1000);
+    const [first, retry] = requests.filter(request => request.action === 'batch');
+    assert.equal(first.raw, retry.raw);
+    assert.notEqual(first.headers['X-Capture-Nonce'], retry.headers['X-Capture-Nonce']);
+    assert.equal(client.diagnostics().acks, first.data.events.length);
+    assert.equal(client.diagnostics().retries, 1);
+  }
 });
 
 test('P5A 偽ACK、欠損、容量拒否を停止理由と受理状態に記録', async () => {
