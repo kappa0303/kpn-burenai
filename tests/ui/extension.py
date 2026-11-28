@@ -128,7 +128,6 @@ def main():
             button(support, "ここまでの整理").click()
             expect(support.get_by_text("AI Mock", exact=False).first).to_be_visible()
 
-            button(guest, "会議").click()
             expect(guest.locator("#timeline article").first).to_be_visible(timeout=95_000)
 
             open_controls(host)
