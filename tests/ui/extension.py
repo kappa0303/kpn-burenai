@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, time
@@ -113,7 +114,7 @@ def run_support(page, labels):
     page.bring_to_front()
     button(page, "支援").click()
     panel = page.locator(".panel[data-panel='支援']")
-    others = panel.locator("details")
+    others = panel.locator(":scope > details")
     if not others.evaluate("node => node.open"):
         others.locator("summary").click()
     for label in labels:
@@ -259,7 +260,7 @@ def main():
             expect(guest.locator("#timeline article").first).to_be_visible(timeout=95_000)
             wait_for_diagnostic(ext, "rotations", 1, 45)
             report(ext, started, participants, "short-fixture", http=http_metrics(), render=render_metrics([host, *guests]))
-            expect(guest.locator("#agenda").get_by_text("会場", exact=True)).to_be_visible()
+            expect(guest.locator("#agenda summary").filter(has_text=re.compile(r"^会場\s*·"))).to_be_visible()
             run_support(guest, ["抜け漏れ確認", "未解決事項", "別の視点", "アイデア・提案"])
             run_support(guests[0], ["次に話すこと", "矛盾確認", "決定事項の確認", "宿題・タスクの確認", "会議終了前チェック"])
 
@@ -333,9 +334,16 @@ def main():
 
             open_controls(host)
             deletion_start = time() * 1000
-            button(host, "データの削除を要求").click()
-            button(host, "確認して実行").click()
-            expect(host.get_by_role("heading", name="会議は利用できません")).to_be_visible()
+            api_pid = os.environ.get("KPN_UI_API_PID")
+            if api_pid and not args.endurance:
+                # Jump the isolated test server clock only after finishing
+                # the minutes and private-history steps.
+                os.kill(int(api_pid), signal.SIGUSR2)
+                host.bring_to_front()
+            else:
+                button(host, "データの削除を要求").click()
+                button(host, "確認して実行").click()
+            expect(host.get_by_role("heading", name="会議は利用できません")).to_be_visible(timeout=25_000)
             operator = browser.new_context()
             login = operator.request.post(BASE_URL + "api/auth/login", headers={"Origin": BASE_URL.rstrip("/")},
                                           data={"email": "operator@example.invalid", "password": PASSWORD})

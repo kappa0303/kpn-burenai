@@ -6,11 +6,14 @@ import { verifySynthetic } from '../p1-fixture';
 
 const firestore = process.env.KPN_UI_STORE === 'firestore';
 const telemetry = process.env.KPN_UI_TELEMETRY;
+let clockOffset = 0;
 const server = coreServer(firestore ? firestoreStore() : memoryStore(), {
   ...(firestore ? {} : { account: verifySynthetic }),
-  syntheticExtension: process.env.KPN_P5A_SYNTHETIC_EXTENSION === '1', log: () => undefined
+  syntheticExtension: process.env.KPN_P5A_SYNTHETIC_EXTENSION === '1',
+  clock: () => Date.now() + clockOffset, log: () => undefined
 });
 if (telemetry) {
+  process.once('SIGUSR2', () => { clockOffset = 7 * 24 * 60 * 60_000; });
   let dropAck = true;
   let previousNonce: string | undefined;
   server.prependListener('request', (request, response) => {

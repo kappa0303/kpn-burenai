@@ -1,6 +1,6 @@
 # Phase 5B 統合判断とセキュリティ自己レビュー
 
-基本要求 v0.1、未マージ PR #1〜#15、W03の認証・保持・脅威、W06の統合・予算、W05のスマホ・個人共有設計を参照した。Phase 4 `f576f0641e26aa616bd286ff9659ae90a284bec3` を共有起点とし、Phase 4A `978bf19b603d2794052353d3c9ff1842aacf5cc9` に Phase 5A `38f946ec4b7b707c913332bdbf5d5be8e14da7f3` をマージした。拡張0.4.0 `5ac1b6db70fabf32420f2e805f1284854887efd0` は Phase 5A の祖先。独立マージは `b1ad1dccf48bd0d6539f270376eb4d333b723087`。PR #13の GitHub 正本・固定コミットで再開・永続成果物の方針を適用した。[PR一覧](https://github.com/kappa0303/kpn-burenai/pulls?q=is%3Apr) · [PR #13](https://github.com/kappa0303/kpn-burenai/pull/13) · [W03](https://github.com/kappa0303/kpn-burenai/pull/5) · [W06](https://github.com/kappa0303/kpn-burenai/pull/6)
+基本要求 v0.1、未マージ PR #1〜#15、W03の認証・保持・脅威、W06の統合・予算、W05のスマホ・個人共有設計を参照した。Phase 4 `f576f0641e26aa616bd286ff9659ae90a284bec3` を共有起点とし、Phase 4A `978bf19b603d2794052353d3c9ff1842aacf5cc9` に Phase 5A `38f946ec4b7b707c913332bdbf5d5be8e14da7f3` をマージした。拡張0.4.0固定 `5ac1b6db70fabf32420f2e805f1284854887efd0` の差分は Phase 5A の祖先 `8c915a2` に取り込まれている。両コミットの安定patch-idと `prototypes/w01-p` のツリー一致を確認した。独立マージは `b1ad1dccf48bd0d6539f270376eb4d333b723087`。PR #13の GitHub 正本・固定コミットで再開・永続成果物の方針を適用した。[PR一覧](https://github.com/kappa0303/kpn-burenai/pulls?q=is%3Apr) · [PR #13](https://github.com/kappa0303/kpn-burenai/pull/13) · [W03](https://github.com/kappa0303/kpn-burenai/pull/5) · [W06](https://github.com/kappa0303/kpn-burenai/pull/6)
 
 ## 競合と整合性
 
