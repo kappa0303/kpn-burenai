@@ -13,7 +13,7 @@ import { phaseOneFixture } from './p1-fixture';
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 const rounded = (value: number) => Number(value.toFixed(2));
 
-function measuredStore(base: Store) {
+export function measuredStore(base: Store) {
   const counts = { transactions: 0, attempts: 0, retries: 0, failed: 0, reads: 0, missingReads: 0, writes: 0, deletes: 0 };
   const sizes = new Map<string, number>();
   const maximum: Record<string, number> = {};

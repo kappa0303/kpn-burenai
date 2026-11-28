@@ -74,6 +74,17 @@ def diagnostics(ext):
     return ext.evaluate("chrome.runtime.sendMessage({command: 'status'})")
 
 
+def wait_for_diagnostic(ext, key, minimum, timeout):
+    deadline = monotonic() + timeout
+    while monotonic() < deadline:
+        sample = diagnostics(ext)
+        if sample[key] >= minimum:
+            return
+        assert sample["phase"] == "capturing", sample["reason"]
+        ext.wait_for_timeout(500)
+    raise AssertionError(f"{key} did not reach {minimum}")
+
+
 def stats(values):
     values = sorted(values)
     if not values:
@@ -182,9 +193,11 @@ def main():
             first = context.request.get(state_path).json()
             started = monotonic()
             pair(ext, host, room, first["generation"], first["consentVersion"], participants, args.endurance)
-            ext.wait_for_function("async count => (await chrome.runtime.sendMessage({command:'status'})).acks >= count",
-                                  arg=expected, timeout=75_000, polling=500)
+            wait_for_diagnostic(ext, "acks", expected, 75)
             if not args.endurance:
+                host.bring_to_front()
+                open_controls(host)
+                assert context.request.get(state_path).json()["captureStatus"]["lastReceiptSeq"] == expected
                 expect(host.get_by_text(f"サーバー保存済みの最大連番 {expected}", exact=False)).to_be_visible(timeout=22_000)
             if os.environ.get("KPN_UI_TELEMETRY"):
                 assert diagnostics(ext)["retries"] == 1
@@ -203,8 +216,7 @@ def main():
             expect(support.get_by_text("AI Mock", exact=False).first).to_be_visible()
 
             expect(guest.locator("#timeline article").first).to_be_visible(timeout=95_000)
-            ext.wait_for_function("async () => (await chrome.runtime.sendMessage({command:'status'})).rotations > 0",
-                                  timeout=45_000, polling=500)
+            wait_for_diagnostic(ext, "rotations", 1, 45)
             report(ext, started, participants, "short-fixture", http=http_metrics())
 
             guest.context.set_offline(True)

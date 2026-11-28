@@ -262,6 +262,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi 
     if (!connected || summary?.state !== 'active' || !adapter.limits) return;
     const controller = new AbortController();
     async function refreshLimits() {
+      if (document.hidden) return;
       try {
         const result = await adapter.limits?.(requestFor(controller.signal));
         if (!controller.signal.aborted) setAiStopped(Boolean(result?.stopped));
@@ -269,7 +270,12 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi 
     }
     void refreshLimits();
     const timer = setInterval(refreshLimits, 5000);
-    return () => { controller.abort(); clearInterval(timer); };
+    document.addEventListener('visibilitychange', refreshLimits);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshLimits);
+    };
   }, [adapter, connected, summary?.state]);
 
   useEffect(() => () => agendaUpdate.current?.abort(), []);
