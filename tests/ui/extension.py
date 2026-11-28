@@ -142,6 +142,7 @@ def http_metrics(after_ms=0):
         "syncResponseBytes": stats(r["bytes"] for r in rows if r["action"] in {"sync", "snapshot"} and r["status"] == 200),
         "deleteRequestMs": stats(r["ms"] for r in rows if r["action"] == "delete-worker" and r["status"] == 200),
         "droppedCommittedAck": sum(row["dropped"] for row in rows),
+        "repeatedTransportNonce": sum(row["repeatedTransportNonce"] for row in rows),
     }
 
 
@@ -348,6 +349,9 @@ def main():
             assert result.ok and result.json()["deleted"]
             report(ext, started, participants, "deleted", http=http_metrics(), deletionHttp=http_metrics(deletion_start))
             print("Chromium MV3 synthetic capture, ACK, participant sync, stop, re-pair, minutes and deletion passed")
+        except Exception:
+            print(json.dumps({"stage": "failed", "http": http_metrics()}), flush=True)
+            raise
         finally:
             browser.close()
             context.close()

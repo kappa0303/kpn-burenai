@@ -12,10 +12,14 @@ const server = coreServer(firestore ? firestoreStore() : memoryStore(), {
 });
 if (telemetry) {
   let dropAck = true;
+  let previousNonce: string | undefined;
   server.prependListener('request', (request, response) => {
     const action = /^\/api\/(?:rooms|capture|admin\/deletion)\/[A-Za-z0-9_-]+\/([a-z-]+)(?:\?|$)/
       .exec(request.url ?? '')?.[1] ?? (request.url?.startsWith('/api/admin/deletion/') ? 'delete-worker' : undefined);
     if (!action) return;
+    const nonce = request.headers['x-capture-nonce'];
+    const repeatedTransportNonce = typeof nonce === 'string' && nonce === previousNonce;
+    if (typeof nonce === 'string') previousNonce = nonce;
     const start = performance.now();
     const end = response.end;
     response.end = (...args: unknown[]) => {
@@ -23,9 +27,13 @@ if (telemetry) {
       if (dropped) dropAck = false;
       appendFileSync(telemetry, JSON.stringify({ at: Date.now(), action, method: request.method,
         status: response.statusCode, bytes: typeof args[0] === 'string' ? Buffer.byteLength(args[0]) : 0,
-        ms: Math.round((performance.now() - start) * 100) / 100, dropped }) + '\n');
-      // Fail the transport after the real router has completed its commit.
-      return dropped ? response.destroy() : Reflect.apply(end, response, args);
+        ms: Math.round((performance.now() - start) * 100) / 100, dropped, repeatedTransportNonce }) + '\n');
+      if (!dropped) return Reflect.apply(end, response, args);
+      // Begin the HTTP response but truncate its body. Closing before any bytes
+      // reach Chromium can trigger a transparent replay of the original POST.
+      response.write('{"acks":');
+      setTimeout(() => response.destroy(), 50);
+      return response;
     };
   });
 }
