@@ -45,10 +45,14 @@ export function requestKeys(roomId: string, actor: RequestIdentity) {
 }
 
 export function checkVersion(current: ReturnType<typeof eligible>, input: MeetingPrivateRequest | MeetingSharedRequest,
-  now: number) {
+  now: number, allowCaptionChanges = false) {
   active(current, now);
+  const cursorChanged = current.room.cursor !== input.dataVersion;
+  const changes = allowCaptionChanges && cursorChanged ? current.room.changes.filter(change => change.cursor > input.dataVersion) : [];
+  const captionsOnly = changes[0]?.cursor === input.dataVersion + 1 &&
+    changes.at(-1)?.cursor === current.room.cursor && changes.every(change => change.kind === 'caption');
   if (current.room.generation !== input.generation || current.room.consentVersion !== input.consentVersion ||
-      current.room.cursor !== input.dataVersion || now >= input.deadline) reject(409, 'conflict');
+      (cursorChanged && !captionsOnly) || now >= input.deadline) reject(409, 'conflict');
 }
 
 export async function runMock(input: MeetingPrivateRequest | MeetingSharedRequest, lines: CaptionLine[],

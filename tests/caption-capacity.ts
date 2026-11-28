@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
+import { meetingSharedMock } from '@kpn/ai-mock';
+import { mockMaximum } from '../apps/api/src/core/budget';
 import { supportPurpose } from '@kpn/contracts';
-import type { CaptionAck, CaptionEvent } from '@kpn/contracts';
+import type { BudgetSummary, CaptionAck, CaptionEvent } from '@kpn/contracts';
 import { captionCollection, receiptKey } from '../apps/api/src/core/caption-storage';
 import { sharedMeetingAi } from '../apps/api/src/core/ai-shared';
 import { privateMeetingAi } from '../apps/api/src/core/ai-private';
@@ -73,7 +75,7 @@ type BatchReply = { accepted: number; acks: CaptionAck[]; missing: { from: numbe
 type Snapshot = { cursor: string; captions: CaptionEvent[]; nextPage?: string };
 type Delta = { cursor: string; snapshotRequired: boolean; changes: { caption?: CaptionEvent }[] };
 
-export async function captionCapacity(base: Store, kind: string, size: number, context: TestContext) {
+export async function captionCapacity(base: Store, kind: string, size: number, context: TestContext, minutesCount = 120, baseline = false) {
   const metrics = measuredStore(base);
   const { store, counts, maximum, sizes, contextReads } = metrics;
   const f = await phaseOneFixture(store);
@@ -82,7 +84,24 @@ export async function captionCapacity(base: Store, kind: string, size: number, c
   await f.prepare('start', participants);
   const viewer = participants[0]!;
   const capture = await f.pair();
-  const ai = sharedMeetingAi(store, f.clock);
+  const provider = meetingSharedMock();
+  const attempts: { input: number; output: number; count: number; inputCharacters: number; outputCharacters: number }[] = [];
+  const processed = new Map<string, number>();
+  let latestProcessed = 0;
+  const ai = sharedMeetingAi(store, f.clock, {
+    async generateShared(input, signal) {
+      const output = await provider.generateShared(input, signal);
+      if (input.purpose === 'summary') {
+        attempts.push({ input: bytes(input), output: bytes(output), count: input.context.length,
+          inputCharacters: JSON.stringify(input).length, outputCharacters: JSON.stringify(output).length });
+        for (const { ref } of input.context) {
+          processed.set(ref.eventId, ref.revision);
+          latestProcessed = Math.max(latestProcessed, Date.parse(expected.get(ref.eventId)!.firstSeenAt));
+        }
+      }
+      return output;
+    }
+  });
   const privateAi = privateMeetingAi(store, f.clock);
   const minutes = minutesService(store, f.clock);
   const params = { sessionId: capture.grant.sessionId, generation: capture.grant.generation };
@@ -127,7 +146,9 @@ export async function captionCapacity(base: Store, kind: string, size: number, c
   let held: CaptionEvent | undefined;
   let burstSeen = '';
   let burstRevision = 0;
-  for (let second = 0; second < 7200; second += 15) {
+  const windows: { pending: number; lag: number; oldestAge: number }[] = [];
+  const duration = minutesCount * 60;
+  for (let second = 0; second < duration; second += 15) {
     await renew(second % 90 === 0 ? 'rotate' : 'lease');
     const at = new Date(f.clock()).toISOString();
     const rows = Array.from({ length: size }, (_, speaker) => {
@@ -161,6 +182,11 @@ export async function captionCapacity(base: Store, kind: string, size: number, c
       summaryLatencies.push(performance.now() - before);
       assert.equal('status' in result && result.status, 'complete');
       summaries++;
+      const pending = [...expected.values()].filter(line => processed.get(line.eventId) !== line.revision);
+      const lag = Math.max(0, ...pending.map(line => Date.parse(line.firstSeenAt) - latestProcessed));
+      const oldestAge = Math.max(0, ...pending.map(line => f.clock() - Date.parse(line.firstSeenAt)));
+      windows.push({ pending: pending.length, lag, oldestAge });
+      if (!baseline) assert.equal(pending.length, 0, 'normal synthetic traffic fits in one processing window');
     }
     if (second % 60 === 0) {
       const delta = await f.rooms.view(f.roomId, viewer, 'sync', deltaCursor) as Delta;
@@ -168,7 +194,7 @@ export async function captionCapacity(base: Store, kind: string, size: number, c
       syncBytes = Math.max(syncBytes, bytes(delta));
       deltaCursor = delta.cursor;
     }
-    if (second === 3600) {
+    if (second === duration / 2) {
       const question = { requestId: 'capacity-private', question: 'CAPACITY-PRIVATE-CANARY' };
       await privateAi(f.roomId, f.host, question);
       const shared = await ai.execute(f.roomId, f.host, 'shared', { requestId: 'capacity-shared', text: '会場の確認' });
@@ -183,9 +209,9 @@ export async function captionCapacity(base: Store, kind: string, size: number, c
     }
     f.advance(15000);
   }
-  assert.equal(summaries, 59);
+  assert.equal(summaries, duration / 120 - 1);
   assert.equal(burstRevision, 89);
-  assert.equal(accepted, size * 480 + 90);
+  assert.equal(accepted, size * duration / 15 + 90);
   assert.equal(accepted, seq);
   assert.equal(duplicateAcks, size + 1);
   assert.equal((await f.rooms.view(f.roomId, f.host, 'sync', oldCursor) as Delta).snapshotRequired, true);
@@ -217,6 +243,9 @@ export async function captionCapacity(base: Store, kind: string, size: number, c
   }
   assert.deepEqual(projected, expected);
 
+  const cursor = await store.transact([aiKey(f.roomId)], rows => ({
+    value: (rows.get(aiKey(f.roomId)) as { captionCursor?: number } | undefined)?.captionCursor
+  }));
   const stop = await f.operate(f.host, 'state', { action: 'pause' });
   assert.ok(stop);
   const newest = expected.get('paged-new')!;
@@ -234,6 +263,10 @@ export async function captionCapacity(base: Store, kind: string, size: number, c
   const meetingBytes = [...sizes].filter(([key]) => key.startsWith(captionCollection(f.roomId) + '/') ||
     [roomKey(f.roomId), ledgerKey(f.roomId), aiKey(f.roomId), minutesKey(f.roomId)].includes(key)).reduce((sum, [, size]) => sum + size, 0);
   assert.equal([...sizes.keys()].filter(key => key.startsWith(captionCollection(f.roomId) + '/receipt-')).length, accepted);
+  const budget = await f.lifecycle.budget(f.operator, 'view') as BudgetSummary;
+  const mockActualMicroyen = budget.featureCosts.summary ?? 0;
+  assert.equal(budget.counts.summary, attempts.length);
+  assert.equal(mockActualMicroyen, 0);
   const deleteCount = counts.deletes;
   f.advance(7 * day);
   await assert.rejects(f.rooms.view(f.roomId, f.host, 'snapshot'), { status: 410 });
@@ -248,8 +281,22 @@ export async function captionCapacity(base: Store, kind: string, size: number, c
   assert.ok(Object.values(maximum).every(value => value <= 750_000));
   const savedHeads = projected.size;
   assert.equal(savedHeads, expected.size);
-  context.diagnostic(JSON.stringify({ kind, participants: size, syntheticMinutes: 120, accepted, revisions: accepted,
-    durableAcks: accepted, savedHeads, unintendedMissing: 0, unintendedDuplicates: 0, duplicateAcks, summaries, maximumJsonBytes: maximum, meetingJsonBytes: meetingBytes,
+  const distribution = (values: number[]) => ({ p50: percentile(values, .5), p95: percentile(values, .95), max: percentile(values, 1) });
+  const finalBacklog = [...expected.values()].filter(line => processed.get(line.eventId) !== line.revision).length;
+  const sums = attempts.reduce((total, window) => ({
+    inputBytes: total.inputBytes + window.input, outputBytes: total.outputBytes + window.output,
+    inputCharacters: total.inputCharacters + window.inputCharacters, outputCharacters: total.outputCharacters + window.outputCharacters,
+    processed: total.processed + window.count
+  }), { inputBytes: 0, outputBytes: 0, inputCharacters: 0, outputCharacters: 0, processed: 0 });
+  context.diagnostic(JSON.stringify({ kind, participants: size, syntheticMinutes: minutesCount, accepted, revisions: accepted,
+    durableAcks: accepted, savedHeads, ...sums, finalBacklog, finalCursor: cursor,
+    calls: attempts.length, reservationMicroyen: attempts.length * mockMaximum, mockActualMicroyen,
+    pending: distribution(windows.map(window => window.pending)), lagMs: distribution(windows.map(window => window.lag)),
+    oldestAgeMs: distribution(windows.map(window => window.oldestAge)),
+    inputBytesPerCall: distribution(attempts.map(window => window.input)),
+    outputBytesPerCall: distribution(attempts.map(window => window.output)),
+    estimatedInputTokensByBytesOver4: Math.ceil(sums.inputBytes / 4),
+    estimatedOutputTokensByBytesOver4: Math.ceil(sums.outputBytes / 4), unintendedMissing: 0, unintendedDuplicates: 0, duplicateAcks, summaries, maximumJsonBytes: maximum, meetingJsonBytes: meetingBytes,
     ...counts, deletes: counts.deletes - deleteCount, syncBytes, deletionMs,
     batchP50ms: percentile(latencies, .5), batchP95ms: percentile(latencies, .95), batchMaxMs: percentile(latencies, 1),
     indexedAiContextP50ms: percentile(contextReads, .5), indexedAiContextP95ms: percentile(contextReads, .95),

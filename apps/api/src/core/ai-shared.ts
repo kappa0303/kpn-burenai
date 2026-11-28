@@ -1,19 +1,19 @@
 import { billingMonth, explicitShareInput, id, meetingAgendaInput, meetingEvidence, meetingSharedRequest,
   meetingSupportInput, sharedQuestionInput } from '@kpn/contracts';
-import type { Clock, MeetingSharedProvider, MeetingSharedRequest } from '@kpn/contracts';
+import type { Clock, MeetingEvidence, MeetingSharedProvider, MeetingSharedRequest } from '@kpn/contracts';
 import { meetingSharedMock } from '@kpn/ai-mock';
 import { z } from 'zod';
-import { changedContext, chronological, evidenceKey, evidenceMatches, gaps, referencedContext, searchableContext, selectContext } from './ai-context';
+import { captionPositions, changedContext, chronological, evidenceMatches, gaps, pendingContext, referencedContext, searchableContext, selectContext } from './ai-context';
 import type { CaptionLine } from './ai-context';
 import { active, aiTimeout, checkVersion, eligible, requestBase, requestKeys,
   reserveAi, runMock, settleAi } from './ai-gate';
-import { assertAiSize, foldSummary, publicOutput, readAi, stateReferences, validatedState } from './ai-state';
+import { assertAiSize, foldSummary, publicOutput, readAi, rebindSummaryEvidence, stateReferences, validatedState, versionProcessed } from './ai-state';
 import type { Job, MeetingAi } from './ai-state';
 import { aiBudgetPolicy, budgetKey, budgetRateVersion, budgetSummary, claimMock, reservationKey, verifyMockClaim } from './budget';
 import type { RequestIdentity, Room } from './models';
 import { aiKey, currentRoom, notify, roomKey, roomKeys, schema } from './rooms';
 import { digest, reject, token } from './security';
-import type { Store } from './store';
+import type { Store, TransactionReads } from './store';
 
 const keyInput = z.strictObject({ id });
 
@@ -22,6 +22,15 @@ const supportSettings = {
   ideas: [8, 12000], 'next-topic': [8, 11000], contradictions: [14, 12000],
   decisions: [10, 10000], tasks: [10, 10000], 'wrap-up': [14, 12000]
 } as const;
+
+function checkpointFor(room: Room, state: MeetingAi) {
+  return Math.max(state.captionCursor ?? 0, room.generationStartCursor ?? 0);
+}
+
+function captureAvailable(room: Room, now: number) {
+  return room.captures.some(capture =>
+    capture.generation === room.generation && capture.lease > now && capture.expires > now);
+}
 
 function sharedWrite(room: Room, state: MeetingAi) {
   state.version++;
@@ -41,7 +50,8 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         return { value: aiBudgetPolicy(await budgetSummary(records, reads, billingMonth(() => now))) };
       });
     }
-    return store.transact<object>(keysFor(roomId, actor), async (records, reads) => {
+    const keys = keysFor(roomId, actor);
+    return store.transact<object>(action === 'timeline' ? [...keys, budgetKey] : keys, async (records, reads) => {
       const now = clock();
       const { room, person } = eligible(records, roomId, actor, now, action === 'evidence');
       const state = readAi(records.get(aiKey(roomId)));
@@ -60,7 +70,7 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         return { value: { ref, text: line.text.slice(ref.span.start, ref.span.end),
           speakerDisplayName: line.speaker, observedAt: line.observedAt } };
       }
-      const processed = action === 'timeline' ? Object.keys(state.processed).map(key => {
+      const processed = action === 'timeline' && !(raw as { compact?: boolean } | undefined)?.compact ? Object.keys(state.processed).map(key => {
         const [sessionId, eventId] = key.split(':') as [string, string];
         return { roomId, sessionId, eventId };
       }) : [];
@@ -76,12 +86,32 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         const job = state.jobs.find(job => job.id === message.id);
         return { ...message, jobState: job?.state === 'running' && job.until <= now ? 'failed' : job?.state };
       }) } };
+      const checkpoint = checkpointFor(room, state);
+      const pending = await pendingContext(room, reads, checkpoint);
+      const positions = await captionPositions(room, reads);
+      const missing = await gaps(room, reads);
+      const policy = aiBudgetPolicy(await budgetSummary(records, reads, billingMonth(() => now)));
+      eligible(records, roomId, actor, clock(), false);
+      const lastProcessed = state.latestProcessed?.generation === room.generation ? state.latestProcessed.at : null;
+      const lastJob = state.jobs.filter(job => job.purpose === 'summary').at(-1);
+      const reason = room.state !== 'active' || !captureAvailable(room, now) ? 'stopped' :
+        policy.stopped || (!policy.highLoadAllowed && pending.count > 0) ? 'budget' :
+        lastJob?.state === 'running' && lastJob.until > now ? 'updating' :
+        state.summary && !view.summary ? 'correction' :
+        pending.count ? 'pending' : missing.length || !lastProcessed ? 'insufficient' : 'current';
+      const dueAt = room.activeSince === undefined || reason === 'stopped' ? null :
+        Math.max(room.activeSince, state.lastPeriodic ?? 0) + policy.periodicSeconds * 1000;
+      const coverage = { generation: room.generation, checkpoint, pending, positions, lastProcessed, reason, dueAt,
+        latestLagMs: pending.latest && lastProcessed ?
+          Math.max(0, Date.parse(pending.latest) - Date.parse(lastProcessed)) : lastProcessed ? 0 : null,
+        lastWindow: state.lastWindow ?? null,
+        omitted: [], failure: lastJob?.state === 'failed' || lastJob?.state === 'cancelled' ? lastJob.reason : null };
       return { value: { cursor, version: state.version, title: room.title, currentTopicId: view.currentTopicId,
         topics: view.topics.map(topic => ({
           ...topic, ...(topic.needsReview && { title: '要再確認の話題', summary: '', refs: [] }),
           intervals: topic.intervals.map(interval => ({ ...interval, ...(interval.needsReview && { refs: [] }) }))
         })), summary: view.summary, candidates: view.candidates.filter(item => !item.needsReview), agenda,
-        gaps: await gaps(room, reads), processed: lines.filter(line => state.processed[evidenceKey(line.ref)] === line.hash)
+        coverage, gaps: missing, processed: lines.filter(line => versionProcessed(state, line))
           .map(line => line.ref) } };
     });
   }
@@ -139,9 +169,9 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
       const current = currentRoom(records, roomId, now);
       return { ...current, person: { id: current.room.owner, host: true, member: null } as const };
     }
-    type Dispatch = { input: MeetingSharedRequest; jobId: string; lines: CaptionLine[]; startedAt: number; through: number };
+    type Dispatch = { topicRefs: MeetingEvidence[]; input: MeetingSharedRequest; jobId: string; lines: CaptionLine[]; startedAt: number; through: number; arrivalWatermark: number; rebound: number };
     type Immediate = { skipped: string } | { jobId: string; status: Job['state'] } |
-      { status: 'complete'; answer: object; confirmed: object[] };
+      { status: 'complete'; answer: object; confirmed: object[]; coverage: object };
     const start = await store.transact<Dispatch | Immediate>([...keys, budgetKey], async (records, reads) => {
       const now = clock();
       const access = accessFor(records, now);
@@ -158,8 +188,7 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         if (previous.fingerprint !== fingerprint) reject(409, 'conflict');
         return { value: { jobId, status: previous.state === 'running' && previous.until <= now ? 'failed' : previous.state } };
       }
-      if (mode === 'periodic' && !room.captures.some(capture =>
-        capture.generation === room.generation && capture.lease > now && capture.expires > now)) {
+      if (mode === 'periodic' && !captureAvailable(room, now)) {
         return { value: { skipped: 'capture-unavailable' } };
       }
       const policy = aiBudgetPolicy(await budgetSummary(records, reads, billingMonth(() => now)));
@@ -168,14 +197,28 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
       if (mode === 'periodic' && state.lastPeriodic !== null && now - state.lastPeriodic < policy.periodicSeconds * 1000) {
         return { value: { skipped: 'interval' } };
       }
-      const checkpoint = Math.max(state.captionCursor ?? 0, room.generationStartCursor ?? 0);
+      let checkpoint = checkpointFor(room, state);
       const scanned = mode === 'periodic' || support && ['decisions', 'tasks', 'unresolved'].includes(support.function) ?
-        await changedContext(room, reads, checkpoint) : [];
-      const changed = scanned.filter(line => line.generation === room.generation &&
-        state.processed[evidenceKey(line.ref)] !== line.hash);
+        (await changedContext(room, reads, checkpoint)).filter(line => line.generation === room.generation) : [];
+      const arrivalWatermark = room.finalCaptionChanges ?? 0;
+      let rebound = 0;
+      if (mode === 'periodic') for (const line of scanned) {
+        if (!versionProcessed(state, line)) {
+          if (!rebindSummaryEvidence(state, line, room.consentVersion)) break;
+          rebound++;
+        }
+        checkpoint = line.changeCursor;
+      }
+      const changed = scanned.filter(line => line.changeCursor > checkpoint && !versionProcessed(state, line));
       if (mode === 'periodic' && changed.length === 0) {
         if (!scanned.length) return { value: { skipped: 'no-final-change' } };
-        state.captionCursor = scanned.at(-1)!.changeCursor;
+        state.captionCursor = checkpoint;
+        if (rebound) {
+          active(accessFor(records, clock()), clock());
+          state.lastWindow = { selected: 0, received: arrivalWatermark - (state.lastWindow?.arrivalWatermark ?? 0),
+            arrivalWatermark, rebound };
+          return { value: { skipped: 'evidence-rebound' }, writes: sharedWrite(room, state) };
+        }
         return { value: { skipped: 'no-final-change' }, writes: { [aiKey(roomId)]: state } };
       }
       if (support && ['decisions', 'tasks', 'unresolved'].includes(support.function) &&
@@ -183,8 +226,9 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         const kinds = support.function === 'decisions' ? ['decision'] :
           support.function === 'tasks' ? ['task'] : ['issue', 'deferred'];
         const view = validatedState(state, await referencedContext(room, reads, stateReferences(state)));
+        active(accessFor(records, clock()), clock());
         const items = view.candidates.filter(item => !item.needsReview && kinds.includes(item.kind));
-        return { value: { status: 'complete', answer: { scope: 'shared', requestId, items,
+        return { value: { status: 'complete', coverage: { limited: true, from: null, to: null }, answer: { scope: 'shared', requestId, items,
           certainty: items.length ? 'limited' : 'insufficient', topic: null },
           confirmed: support.function === 'decisions' ? view.agenda.filter(item => !item.needsReview && item.status === 'confirmed').map(({ conclusion }) => ({ conclusion })) : [] } };
       }
@@ -196,49 +240,80 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
             job.until > now - 60_000 && job.purpose === purpose).length >= 4 ||
           question && state.messages.length >= 64) reject(429, 'limit');
       const [count, bytes] = support ? supportSettings[support.function] : [12, 12000];
-      const currentTopic = state.topics.find(topic => topic.id === state.currentTopicId)?.title ?? null;
+      const topic = state.topics.find(topic => topic.id === state.currentTopicId);
+      const topicLines = topic ? await referencedContext(room, reads, topic.refs) : [];
+      const currentTopic = topic?.refs.every(ref => topicLines.some(line => line.generation === room.generation && evidenceMatches(line, ref))) ? topic.title : null;
       const history = question ? state.messages.slice(-4).filter(message => Buffer.byteLength(message.text) <= 1024)
         .map(({ id, text }) => ({ id, text })) : [];
       const questionBytes = question ? Buffer.byteLength(JSON.stringify([question.text, history])) : 0;
       const contextBytes = Math.min(bytes, 22000 - questionBytes);
       const query = question?.text ?? (support?.function === 'contradictions' ? currentTopic ?? '' : '');
-      const lines = mode === 'periodic' ? chronological(selectContext(changed.slice(0, 8).reverse(), 12000).reverse()) :
-        selectContext(await searchableContext(room, reads, query), contextBytes, query, count);
-      let through = checkpoint;
-      if (mode === 'periodic') for (const line of scanned) {
-        if (changed.includes(line) && !lines.includes(line)) break;
-        through = line.changeCursor;
-      }
       const gapList = await gaps(room, reads);
-      active(accessFor(records, clock()), clock());
       const reservationId = digest('shared-budget:' + jobId);
       const posted = question ? { id: jobId, version: 1, author: person.member?.name ?? '主催者',
         kind: 'question' as const, text: question.text, answer: null } : null;
       if (posted) state.messages.push(posted);
       const sharedChanges = posted ? sharedWrite(room, state) : {};
       const base = requestBase(roomId, room, Math.min(ledger.expires, now + aiTimeout + 4000),
-        requestId, reservationId, lines, gapList.length > 0, budgetRateVersion(records));
-      const input = schema(meetingSharedRequest, question ? { ...base, scope: 'shared', purpose: 'shared-chat', question: question.text, history } :
-        { ...base, scope: 'shared', purpose, currentTopic, agendaTitles: state.agenda.map(item => item.title) });
+        requestId, reservationId, [], gapList.length > 0, budgetRateVersion(records));
+      const envelope = question ? { ...base, scope: 'shared', purpose: 'shared-chat', question: question.text, history } :
+        { ...base, scope: 'shared', purpose, currentTopic, agendaTitles: state.agenda.map(item => item.title) };
+      const lines: CaptionLine[] = [];
+      let through = checkpoint;
+      if (mode === 'periodic') {
+        let size = Buffer.byteLength(JSON.stringify({ ...envelope, dataVersion: room.cursor + 1 }));
+        for (const line of scanned) {
+          if (line.changeCursor <= checkpoint) continue;
+          if (!versionProcessed(state, line)) {
+            size += Buffer.byteLength(JSON.stringify({ ref: line.ref, text: line.text })) + Number(lines.length > 0);
+            if (size > base.limits.inputBytes) break;
+            lines.push(line);
+          }
+          through = line.changeCursor;
+        }
+        if (!lines.length) {
+          if (!rebound) return { value: { skipped: 'input-capacity' } };
+          active(accessFor(records, clock()), clock());
+          state.captionCursor = checkpoint;
+          return { value: { skipped: 'input-capacity' }, writes: sharedWrite(room, state) };
+        }
+        chronological(lines);
+        // Locally reconciled evidence has no provider dependency.
+        state.captionCursor = checkpoint;
+      } else {
+        const available = await searchableContext(room, reads, query);
+        const eligibleLines = support ? available.filter(line => line.generation === room.generation) : available;
+        lines.push(...selectContext(eligibleLines, contextBytes, query, count));
+      }
+      active(accessFor(records, clock()), clock());
+      const periodicChanges = mode === 'periodic' ? sharedWrite(room, state) : {};
+      const input = schema(meetingSharedRequest, { ...envelope, dataVersion: room.cursor, context: lines.map(({ ref, text }) => ({ ref, text })) });
       const job: Job = { id: jobId, actorId: person.id, purpose, fingerprint, state: 'running',
         until: input.deadline, reason: null };
       if (Buffer.byteLength(JSON.stringify(input)) > input.limits.inputBytes) reject(413, 'limit');
       // Support is requester-only. Its durable job contains metadata, never an answer.
       state.jobs.push(job);
       assertAiSize(state);
-      return { value: { input, jobId, lines, startedAt: now, through }, writes: {
-        [aiKey(roomId)]: state, ...sharedChanges, ...await reserveAi(new Map([...records, ...await reads.get([reservationKey(reservationId)])]), reads, clock(),
+      return { value: { topicRefs: currentTopic ? topic!.refs : [], input, jobId, lines, startedAt: now, through, arrivalWatermark, rebound }, writes: {
+        [aiKey(roomId)]: state, ...sharedChanges, ...periodicChanges, ...await reserveAi(new Map([...records, ...await reads.get([reservationKey(reservationId)])]), reads, clock(),
           reservationId, mode === 'periodic' ? 'summary' : mode === 'shared' ? 'shared-chat' : 'support', input.deadline)
       } };
     });
     if (!('input' in start) || !start.input || !start.lines) return start;
-    const { input, jobId, lines, startedAt, through } = start;
+    const { topicRefs, input, jobId, lines, startedAt, through, arrivalWatermark, rebound } = start;
 
-    function verify(records: ReadonlyMap<string, unknown>, now: number) {
+    async function verify(records: ReadonlyMap<string, unknown>, reads: TransactionReads, now: number) {
       const current = accessFor(records, now);
-      checkVersion(current, input, now);
-      if (mode === 'periodic' && !current.room.captures.some(capture =>
-        capture.generation === input.generation && capture.lease > now && capture.expires > now)) reject(409, 'conflict');
+      const periodic = mode === 'periodic';
+      checkVersion(current, input, now, periodic);
+      if (periodic && current.room.cursor !== input.dataVersion) {
+        const refs = [...topicRefs, ...input.context.map(item => item.ref)];
+        const currentLines = await referencedContext(current.room, reads, refs);
+        if (refs.some(ref => !currentLines.some(line => evidenceMatches(line, ref)))) reject(409, 'conflict');
+        const checkedAt = clock();
+        checkVersion(accessFor(records, checkedAt), input, checkedAt, periodic);
+      }
+      if (periodic && !captureAvailable(current.room, clock())) reject(409, 'conflict');
       return current;
     }
     async function finish(state: 'failed' | 'cancelled', reason: string) {
@@ -251,20 +326,20 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         job.state = state;
         job.reason = reason;
         const room = records.get(roomKey(roomId)) as Room | undefined;
-        return { value: null, writes: question && room ? sharedWrite(room, meeting) : { [aiKey(roomId)]: meeting } };
+        return { value: null, writes: (question || mode === 'periodic') && room ? sharedWrite(room, meeting) : { [aiKey(roomId)]: meeting } };
       });
     }
 
     const dispatchKeys = [...keys, budgetKey, reservationKey(input.reservationId)];
     try {
-      await store.transact(dispatchKeys, records => {
+      await store.transact(dispatchKeys, async (records, reads) => {
         const now = clock();
-        verify(records, now);
+        await verify(records, reads, now);
         return { value: null, writes: claimMock(records, input.reservationId, now) };
       });
-      await store.transact(dispatchKeys, records => {
+      await store.transact(dispatchKeys, async (records, reads) => {
         const now = clock();
-        verify(records, now);
+        await verify(records, reads, now);
         if (!verifyMockClaim(records, input.reservationId, now)) reject(409, 'conflict');
         return { value: null };
       });
@@ -276,36 +351,37 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
     }
     const invokedAt = clock();
     const outcome = await runMock(input, lines, signal => provider.generateShared(input, signal));
+    const receiptError = await store.transact(keys, async (records, reads) => {
+      await verify(records, reads, clock());
+      return { value: null };
+    }).catch((error: unknown) => ({ error }));
     try {
       await settleAi(store, input.reservationId, outcome.usage, invokedAt);
     } catch (error) {
       await finish('failed', 'settlement');
       throw error;
     }
+    if (receiptError) {
+      await finish('cancelled', 'eligibility');
+      throw receiptError.error;
+    }
     if (!outcome.result) {
-      try {
-        await store.transact(keys, records => {
-          verify(records, clock());
-          return { value: null };
-        });
-      } catch (error) {
-        await finish('cancelled', 'eligibility');
-        throw error;
-      }
       await finish(outcome.status === 'revoked' ? 'cancelled' : 'failed', outcome.status);
       return { jobId, status: outcome.status === 'revoked' ? 'cancelled' : 'failed', reason: outcome.status };
     }
     const output = outcome.result;
     try {
-      return await store.transact<object>(keys, records => {
+      return await store.transact<object>(keys, async (records, reads) => {
         const now = clock();
-        const { room } = verify(records, now);
+        const { room } = await verify(records, reads, now);
         const state = readAi(records.get(aiKey(roomId)));
         const job = state.jobs.find(job => job.id === jobId);
         if (job?.state !== 'running') reject(409, 'conflict');
         job.state = 'complete';
         if (mode === 'periodic') {
-          foldSummary(state, output, lines, startedAt, input.generation);
+          foldSummary(state, output, lines, startedAt, input.generation, input.consentVersion);
+          state.lastWindow = { selected: lines.length, received: arrivalWatermark - (state.lastWindow?.arrivalWatermark ?? 0),
+            arrivalWatermark, rebound };
           // Advance only over the contiguous prefix that was either already processed or selected.
           state.captionCursor = through;
         }
@@ -315,7 +391,8 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
           post.answer = publicOutput(output);
           post.version++;
         }
-        return { value: { jobId, status: 'complete', ...(support ? { answer: publicOutput(output) } : {}) },
+        return { value: { jobId, status: 'complete', ...(support ? { answer: publicOutput(output), coverage: { limited: true,
+          from: lines[0]?.observedAt ?? null, to: lines.at(-1)?.observedAt ?? null } } : {}) },
           writes: support ? { [aiKey(roomId)]: state } : sharedWrite(room, state) };
       });
     } catch (error) {

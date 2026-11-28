@@ -11,6 +11,10 @@ const tabs = ['会議', '支援', '個人', '共有'] as const;
 type Tab = typeof tabs[number];
 type PrivateEntry = { id: string; question: string; answer: Answer };
 type Preview = { kind: 'selected' | 'question'; text: string };
+const coverageLabel = {
+  current: '最新の確定字幕まで反映済み', updating: '更新中', pending: '確定字幕の一部が未反映',
+  correction: '訂正内容を確認中', budget: '予算制限中', stopped: 'AI処理停止中', insufficient: '根拠不足'
+};
 const clock = (time: number) => new Date(time).toLocaleTimeString('ja-JP');
 const requestFor = (signal: AbortSignal): Request => ({ requestId: crypto.randomUUID(), signal });
 
@@ -39,6 +43,7 @@ function Evidence({ answer, adapter, scope }: { answer: Answer; adapter: Meeting
 function AnswerView({ answer, adapter, scope }: { answer: Answer; adapter: MeetingAi; scope: 'meeting' | 'private' | 'shared' }) {
   return <div className="answer">
     <small>{aiLabel[answer.state]} · AI Mock</small>
+    {answer.scopeNote && <p>{answer.scopeNote}</p>}
     {answer.conclusion && <p><strong>{answer.conclusion}</strong></p>}
     {answer.detail && <details><summary>回答の詳細</summary><p>{answer.detail}</p></details>}
     <Evidence answer={answer} adapter={adapter} scope={scope} />
@@ -427,6 +432,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi 
   }
 
   if (!summary || !status || status.participation === 'waiting') return null;
+  const coverage = connected && !timelineError ? timeline?.coverage : undefined;
   const topic = timeline?.topics.find(item => item.id === timeline.current);
   const liveText = room.connection === 'online' ? '接続済み' : '接続確認中・操作停止';
   const working = (state: AiState | undefined) => state === 'queued' || state === 'running';
@@ -461,6 +467,10 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi 
             <p className="eyebrow">現在の話題 <small>Mock</small></p>
             <h2 tabIndex={-1}>{topic?.title ?? '話題を準備中'}</h2>
             <p>{topic?.summary}</p>
+            {coverage && <p role="status">{coverageLabel[coverage.reason]}
+              {coverage.pending.count > 0 && ` · 未反映 ${coverage.pending.count} 件`}
+              {coverage.lastProcessed && ` · 反映済みの最終発言 ${clock(Date.parse(coverage.lastProcessed))}`}
+            </p>}
             {topic && <small>AI要約（合成） · 更新 {clock(topic.updatedAt)}</small>}
             <div className="meeting-links"><a href="#agenda">アジェンダ</a><a href="#timeline">タイムライン</a></div>
             <div className="counts"><span>決定事項 <strong>{timeline?.decision ? 1 : 0}</strong> 件</span><span>未解決事項 <strong>{timeline?.issue ? 1 : 0}</strong> 件</span></div>

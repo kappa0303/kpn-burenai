@@ -2,7 +2,7 @@ import type { CaptionAck, CaptionEvent } from '@kpn/contracts';
 import { digest } from './security';
 
 export type Gap = { from: number; to: number };
-export type Sequence = { highest: number; missing: Gap[] };
+export type Sequence = { highest: number; highestFinal?: number; missing: Gap[] };
 export type Receipt = { hash: string; ack: CaptionAck; event: CaptionEvent; changeCursor?: number };
 export type CaptionHead = { latest: CaptionEvent; generation: number; createdCursor: number; changeCursor: number };
 

@@ -9,6 +9,8 @@ import { captionCapacity } from './caption-capacity';
 
 for (const size of [3, 4]) {
   test(`Phase 4A memory capacity, ${size} speakers`, context => captionCapacity(memoryStore(), 'memory', size, context));
+  test(`Phase 5D-C memory capacity, ${size} speakers for 30 minutes`,
+    context => captionCapacity(memoryStore(), 'memory', size, context, 30));
 }
 
 test('Phase 4A rejects a legacy aggregate and quarantines it through deletion', async () => {

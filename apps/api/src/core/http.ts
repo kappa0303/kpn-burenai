@@ -172,8 +172,9 @@ export function coreServer(store: Store, {
       }
       if (room && ['timeline', 'agenda', 'shared', 'ai-job', 'ai-limits'].includes(room[2]!)) {
         const action = room[2]!;
-        if (url.searchParams.size !== (action === 'ai-job' ? 1 : 0)) reject(400, 'invalid-input');
-        return sharedAi.read(room[1]!, identity(request), action, { id: url.searchParams.get('id') });
+        const compact = action === 'timeline' && url.searchParams.get('view') === 'compact';
+        if (url.searchParams.size !== (action === 'ai-job' || compact ? 1 : 0)) reject(400, 'invalid-input');
+        return sharedAi.read(room[1]!, identity(request), action, action === 'timeline' ? { compact } : { id: url.searchParams.get('id') });
       }
       return reject(404, 'not-found');
     }

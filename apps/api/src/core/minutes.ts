@@ -2,9 +2,9 @@ import { z } from 'zod';
 import { billingMonth, meetingSharedRequest } from '@kpn/contracts';
 import type { Clock, MeetingEvidence, MeetingSharedProvider } from '@kpn/contracts';
 import { meetingSharedMock } from '@kpn/ai-mock';
-import { gaps, recentContext, referencedContext, selectContext } from './ai-context';
+import { gaps, pendingContext, recentContext, referencedContext, selectContext } from './ai-context';
 import { eligible, requestBase, requestKeys, reserveAi, runMock } from './ai-gate';
-import { readAi, stateReferences, validatedState } from './ai-state';
+import { readAi, stateReferences, validatedState, versionProcessed } from './ai-state';
 import { aiBudgetPolicy, budgetKey, budgetSummary, claimMock, mockMaximum, readReservation, reservationKey, settleMock, verifyMockClaim } from './budget';
 import type { MockUsage } from './budget';
 import type { RequestIdentity, Room } from './models';
@@ -137,6 +137,13 @@ export function minutesService(store: Store, clock: Clock, provider: MeetingShar
       const saved = readAi(records.get(aiKey(roomId)));
       const state = validatedState(saved, await referencedContext(room, reads, stateReferences(saved)));
       const gapList = await gaps(room, reads);
+      const unchecked = await pendingContext(room, reads, 0, line => !versionProcessed(saved, line));
+      const context = selectContext((await recentContext(room, reads))
+        .filter(line => line.generation === job.generation), 12000);
+      const coverage = '## 確認が必要な字幕範囲\n' +
+        `定期要約の未確認または改訂後の再確認対象 ${unchecked.count} 件` +
+        (unchecked.oldest ? `（${unchecked.oldest} ～ ${unchecked.latest}）` : '') +
+        `。議事録AIが直接参照した確定字幕は ${context.length} 件です。録取できなかった区間、暫定字幕、選択範囲外の発言は原記録を確認してください。`;
       const candidates = state.candidates.filter(item => !item.needsReview);
       const list = (values: string[]) => values.length ? values.map(value => '- ' + value).join('\n') : '確認できた記録なし';
       const from = room.startedAt;
@@ -145,6 +152,7 @@ export function minutesService(store: Store, clock: Clock, provider: MeetingShar
         '開催日時（UTC） ' + (from === undefined ? '開始時刻の記録なし' : new Date(from).toISOString()) +
           ' ～ ' + new Date(room.endedAt!).toISOString(),
         '参加者 ' + ['主催者', ...room.members.filter(member => member.status === 'approved').map(member => member.name)].join('、'),
+        coverage,
         '## 会議概要\n' + (state.summary?.topic?.summary ?? '概要の確認待ち'),
         '## アジェンダ\n' + list(state.agenda.map(item => item.title)),
         '## 議論の経緯と話題の要約\n' + list(state.topics.map(item => item.needsReview ? '字幕改訂のため要再確認' : item.title + '　' + item.summary)),
@@ -155,8 +163,6 @@ export function minutesService(store: Store, clock: Clock, provider: MeetingShar
         '## 字幕欠損・未確認区間\n' + list(gapList.map(gap => `連番 ${gap.from}〜${gap.to}`)) +
           '\n字幕のない区間や暫定字幕は根拠未確認です。'
       ].join('\n\n').slice(0, 14000);
-      const context = selectContext((await recentContext(room, reads))
-        .filter(line => line.generation === job.generation), 12000);
       const refs = [...state.topics.filter(item => !item.needsReview).flatMap(item => item.refs),
         ...candidates.flatMap(item => item.refs)].slice(0, 48);
       const draft: Omit<Minutes, 'version'> = { state: 'draft', text, refs, source: 'structured' };

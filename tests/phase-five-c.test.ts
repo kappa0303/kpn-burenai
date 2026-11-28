@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import type { MeetingAnswer } from '@kpn/contracts';
 import { meetingSharedMock } from '@kpn/ai-mock';
 import { privateMeetingAi } from '../apps/api/src/core/ai-private';
 import { sharedMeetingAi } from '../apps/api/src/core/ai-shared';
@@ -86,17 +87,29 @@ test('P5C R05 designated private provider receives a per-run marker, but shared 
   }
 });
 
-test('P5C Q-01 fixed clock: same-text final revision leaves periodic summary without a valid reference', async () => {
+test('P5C Q-01 fixed clock: same-text final revision restores validated evidence without provider usage', async () => {
   const f = await phaseOneFixture();
   await f.prepare();
   const capture = await f.pair();
   const first = capture.event({ text: '話題：会場。確定した合成字幕です。', state: 'final', finalReason: 'idle' });
   await capture.send([first]);
-  const shared = sharedMeetingAi(f.store, f.clock);
+  const provider = meetingSharedMock();
+  let calls = 0;
+  const shared = sharedMeetingAi(f.store, f.clock, { generateShared(input, signal) {
+    calls++;
+    return provider.generateShared(input, signal);
+  } });
   await shared.runPeriodic(f.roomId, f.host);
-  const timeline = () => shared.read(f.roomId, f.host, 'timeline') as Promise<{ summary: object | null }>;
+  const timeline = () => shared.read(f.roomId, f.host, 'timeline') as Promise<{
+    summary: MeetingAnswer | null; topics: { id: string }[]; coverage: { reason: string };
+  }>;
   assert.ok((await timeline()).summary);
-  await capture.send([{ ...first, seq: first.seq + 1, revision: first.revision + 1 }]);
+  const revision = { ...first, seq: first.seq + 1, revision: first.revision + 1 };
+  const before = (await timeline()).summary!.topic!.refs[0]!;
+  await capture.send([revision]);
+  assert.equal((await timeline()).summary, null);
+  assert.equal((await timeline()).coverage.reason, 'correction');
+  await assert.rejects(shared.read(f.roomId, f.host, 'evidence', before), { status: 404 });
   f.advance(120_000);
   const key = roomKey(f.roomId);
   await f.store.transact([key], records => {
@@ -106,8 +119,16 @@ test('P5C Q-01 fixed clock: same-text final revision leaves periodic summary wit
     capture.expires = f.clock() + 120_000;
     return { value: null, writes: { [key]: room } };
   });
+  assert.deepEqual(await shared.runPeriodic(f.roomId, f.host), { skipped: 'evidence-rebound' });
+  const recovered = await timeline();
+  const ref = recovered.summary!.topic!.refs[0]!;
+  assert.deepEqual(ref, { ...before, seq: revision.seq, revision: revision.revision });
+  await shared.read(f.roomId, f.host, 'evidence', ref);
+  assert.equal(recovered.topics.length, 1);
+  assert.equal(recovered.coverage.reason, 'current');
+  await capture.send([revision]);
   assert.deepEqual(await shared.runPeriodic(f.roomId, f.host), { skipped: 'no-final-change' });
-  assert.equal((await timeline()).summary, null);
+  assert.equal(calls, 1);
 });
 
 test('Q-02 2,000 settled legacy reservations migrate and do not block the new JST month', async () => {

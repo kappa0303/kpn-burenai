@@ -87,6 +87,8 @@ def main():
         button(host, "会議を開始").click()
         expect(guest.locator(".statuses").get_by_text("会議中")).to_be_visible()
         expect(guest.get_by_text("取得未確認・担当端末を確認")).to_be_visible()
+        expect(guest.locator(".overview").get_by_text("AI処理停止中", exact=True)).to_be_visible()
+        assert any("/timeline?view=compact" in url for url, _ in requests)
         assert any("/sync?after=" in url for url, _ in requests)
 
         open_controls(host)
@@ -126,6 +128,7 @@ def main():
         expect(guest.locator(".panel[data-panel='支援'] .feature-grid button")).to_have_count(10)
         button(guest, "ここまでの整理").click()
         expect(guest.get_by_text("根拠不足 · AI Mock", exact=True)).to_be_visible()
+        expect(guest.get_by_text("確認済みの根拠に基づく限定的な回答です。")).to_be_visible()
         assert any(url.endswith("/support") for url, _ in requests)
 
         private_text = "合成の本人限定質問"

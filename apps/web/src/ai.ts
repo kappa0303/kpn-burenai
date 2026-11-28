@@ -19,7 +19,7 @@ export const aiLabel: Record<AiState, string> = {
 };
 export type Request = { requestId: string; signal: AbortSignal };
 export type Evidence = { speaker: string; excerpt: string; at: string };
-export type Answer = { state: AiState; conclusion?: string; detail?: string; evidenceId?: string; refs?: import('@kpn/contracts').MeetingEvidence[] };
+export type Answer = { state: AiState; conclusion?: string; detail?: string; scopeNote?: string; evidenceId?: string; refs?: import('@kpn/contracts').MeetingEvidence[] };
 export const agendaStates = ['未着手', '議論中', '検討済み・結論未定', '結論確定'] as const;
 export type AgendaItem = {
   id: string; title: string; state: typeof agendaStates[number]; confirmed: boolean; suggestion?: string; issue?: string;
@@ -28,7 +28,9 @@ export type AgendaItem = {
 export type Topic = { id: string; title: string; summary: string; version: number; confirmed: boolean;
   evidenceId?: string; corrected?: boolean; updatedAt: number };
 export type AgendaSuggestion = { text: string; state: AgendaItem["state"]; evidenceId?: string };
-export type Timeline = { agendaSuggestions?: AgendaSuggestion[]; current: string; topics: Topic[]; decision: string; deferred: string; issue: string; task: string };
+export type Coverage = { reason: 'current' | 'updating' | 'pending' | 'correction' | 'budget' | 'stopped' | 'insufficient';
+  pending: { count: number }; lastProcessed: string | null };
+export type Timeline = { coverage?: Coverage; agendaSuggestions?: AgendaSuggestion[]; current: string; topics: Topic[]; decision: string; deferred: string; issue: string; task: string };
 export type SharedPost = { id: string; author: string; text: string; state: AiState; answer?: Answer; needsReview?: boolean };
 export type Minutes = { state: 'queued' | 'running' | 'draft' | 'confirmed'; version: number;
   text?: string; expiresAt?: number; failed?: boolean;

@@ -1,7 +1,7 @@
 import { meetingEvidence } from '@kpn/contracts';
 import type { MeetingAgendaInput, MeetingAnswer, MeetingCandidate, MeetingEvidence } from '@kpn/contracts';
 import { agendaStates } from './ai';
-import type { AiState, Answer, MeetingAi, Request, SharedPost } from './ai';
+import type { AiState, Answer, Coverage, MeetingAi, Request, SharedPost } from './ai';
 import { ApiError, api, roomPath } from './room';
 
 const statuses = ['pending', 'discussing', 'discussed', 'confirmed'] as const;
@@ -12,7 +12,8 @@ type Topic = NonNullable<MeetingAnswer['topic']> & {
 };
 type Candidate = MeetingCandidate & { needsReview: boolean };
 type Job = { jobId?: string; status: 'running' | 'failed' | 'cancelled' | 'complete'; answer?: MeetingAnswer;
-  confirmed?: { conclusion: string | null }[]; reason?: string };
+  confirmed?: { conclusion: string | null }[]; reason?: string;
+  coverage?: { from: string | null; to: string | null } };
 const labels: Record<MeetingCandidate['kind'], string> = {
   observation: '発言に基づく整理', issue: '未解決事項の候補', decision: '決定候補',
   deferred: '保留候補', task: 'タスク候補', proposal: 'AI提案', agenda: '議題変更候補',
@@ -74,10 +75,11 @@ export function connectedAi(roomId: string, csrf: () => string): MeetingAi {
     mode: 'connected',
     async timeline(request) {
       const view = await get<{ currentTopicId: string | null; topics: Topic[]; candidates: Candidate[];
-        agenda: Agenda[] }>('/timeline', request);
+        agenda: Agenda[]; coverage?: Coverage }>('/timeline?view=compact', request);
       const candidates = (kind: Candidate['kind']) => view.candidates.filter(item => !item.needsReview && item.kind === kind)
         .map(item => item.text).join('\n');
       return {
+        coverage: view.coverage,
         current: view.currentTopicId ?? '',
         agendaSuggestions: view.candidates.filter(item => !item.needsReview && item.kind === 'agenda' && item.suggestedAgendaStatus)
           .map(item => ({ text: item.text, state: agendaStates[statuses.indexOf(item.suggestedAgendaStatus!)]!,
@@ -110,7 +112,14 @@ export function connectedAi(roomId: string, csrf: () => string): MeetingAi {
       const job = await post<Job>('/support', { requestId: request.requestId, function: request.feature }, request);
       const confirmed = job.confirmed?.flatMap(item => item.conclusion ?? []).join('\n');
       if (confirmed) return { state: 'ready', conclusion: '人が確認済み　' + confirmed };
-      if (job.answer) return answerView(job.answer);
+      if (job.answer) {
+        const range = job.coverage;
+        const time = (value: string) => new Date(value).toLocaleTimeString('ja-JP');
+        const scopeNote = range?.from && range.to ?
+          `参照した字幕の時刻 ${time(range.from)}〜${time(range.to)}。範囲内にも未参照の発言があり得ます。` :
+          '確認済みの根拠に基づく限定的な回答です。';
+        return { ...answerView(job.answer), scopeNote };
+      }
       const state = await jobState(job, request);
       return { state: state === 'ready' ? 'failed' : state };
     },
