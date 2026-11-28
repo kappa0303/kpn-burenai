@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { meetingSharedMock } from '@kpn/ai-mock';
+import { privateMeetingAi } from '../apps/api/src/core/ai-private';
+import { sharedMeetingAi } from '../apps/api/src/core/ai-shared';
+import { updateBudget } from '../apps/api/src/core/lifecycle';
+import type { Budget } from '../apps/api/src/core/lifecycle';
+import { minutesService } from '../apps/api/src/core/minutes';
+import { roomKey } from '../apps/api/src/core/rooms';
+import type { Room } from '../apps/api/src/core/models';
+import { memoryStore } from '../apps/api/src/core/store';
+import type { Store } from '../apps/api/src/core/store';
+import { phaseOneFixture } from './p1-fixture';
+
+test('P5C R05 designated private provider receives a per-run marker, but shared views and writes exclude it', async () => {
+  const marker = 'P5C-' + randomUUID();
+  const answerMarker = 'P5C-answer-' + randomUUID();
+  const selected = '共有を選択した合成文';
+  const memory = memoryStore();
+  const writes: object[] = [];
+  const store: Store = { ...memory, transact<T>(...args: Parameters<typeof memory.transact<T>>) {
+    return memory.transact(args[0], async (records, reads) => {
+      const result = await args[1](records, reads);
+      if (result.writes) writes.push(structuredClone(result.writes));
+      return result;
+    });
+  } };
+  const f = await phaseOneFixture(store);
+  const owner = await f.join();
+  const other = await f.join();
+  for (const member of [owner, other]) await f.operate(f.host, 'approve', { memberId: member.memberId });
+  await f.prepare('start', [owner, other]);
+  const capture = await f.pair();
+  await capture.send([capture.event({ state: 'final', finalReason: 'idle', text: '合成会議の決定は保留です。' })]);
+
+  let privateCalls = 0;
+  const ask = privateMeetingAi(store, f.clock, {
+    async generatePrivate(input) {
+      privateCalls++;
+      assert.equal(input.question, marker);
+      return { status: 'ok', scope: 'private', requestId: input.requestId, usage: 0, certainty: 'limited', topic: null,
+        items: [{ kind: 'proposal', text: answerMarker, refs: [], assigneeId: null, dueAt: null, suggestedAgendaStatus: null }] };
+    }
+  });
+  const answer = await ask(f.roomId, owner, { requestId: marker, question: marker });
+  assert.equal(answer.requestId, marker);
+  assert.equal(answer.items[0]?.text, answerMarker);
+  assert.equal(privateCalls, 1);
+
+  const sharedProvider = meetingSharedMock();
+  let sharedCalls = 0;
+  const shared = sharedMeetingAi(store, f.clock, {
+    generateShared(input, signal) {
+      sharedCalls++;
+      for (const canary of [marker, answerMarker]) assert.ok(!JSON.stringify(input).includes(canary));
+      return sharedProvider.generateShared(input, signal);
+    }
+  });
+  await shared.runPeriodic(f.roomId, f.host);
+  await shared.execute(f.roomId, other, 'support', { requestId: 'support', function: 'recap' });
+  assert.equal(sharedCalls, 2);
+  await shared.edit(f.roomId, owner, 'share', {
+    opId: 'share', selectedText: selected, confirmation: 'all-participants'
+  });
+  const views = [];
+  for (const reader of [other, f.host]) {
+    const thread = await shared.read(f.roomId, reader, 'shared');
+    assert.ok(JSON.stringify(thread).includes(selected));
+    views.push(thread, await shared.read(f.roomId, reader, 'agenda'),
+      await shared.read(f.roomId, reader, 'timeline'));
+  }
+  views.push(await f.lifecycle.budget(f.operator, 'view'), await f.lifecycle.report(f.operator));
+  await f.operate(f.host, 'state', { action: 'end' });
+  const minutes = minutesService(store, f.clock);
+  await minutes.process(f.roomId);
+  views.push(await minutes.access(f.roomId, f.host, 'read'));
+  for (const canary of [marker, answerMarker]) {
+    assert.ok(!JSON.stringify([views, writes]).includes(canary), 'private marker crossed a shared or durable boundary');
+  }
+});
+
+test('P5C Q-01 fixed clock: same-text final revision leaves periodic summary without a valid reference', async () => {
+  const f = await phaseOneFixture();
+  await f.prepare();
+  const capture = await f.pair();
+  const first = capture.event({ text: '話題：会場。確定した合成字幕です。', state: 'final', finalReason: 'idle' });
+  await capture.send([first]);
+  const shared = sharedMeetingAi(f.store, f.clock);
+  await shared.runPeriodic(f.roomId, f.host);
+  const timeline = () => shared.read(f.roomId, f.host, 'timeline') as Promise<{ summary: object | null }>;
+  assert.ok((await timeline()).summary);
+  await capture.send([{ ...first, seq: first.seq + 1, revision: first.revision + 1 }]);
+  f.advance(120_000);
+  const key = roomKey(f.roomId);
+  await f.store.transact([key], records => {
+    const room = records.get(key) as Room;
+    const capture = room.captures.at(-1)!;
+    capture.lease = f.clock() + 20_000;
+    capture.expires = f.clock() + 120_000;
+    return { value: null, writes: { [key]: room } };
+  });
+  assert.deepEqual(await shared.runPeriodic(f.roomId, f.host), { skipped: 'no-final-change' });
+  assert.equal((await timeline()).summary, null);
+});
+
+test('P5C Q-02: settled historical entries exhaust capacity despite zero current-month usage', () => {
+  const ledger: Budget = { reservations: Array.from({ length: 2000 }, (_, i) => ({
+    id: 'historical-' + i, maximum: 250_000, purpose: 'support', rateVersion: 'mock-p3-summary',
+    month: '2026-10', status: 'settled', actual: 0
+  })) };
+  const view = updateBudget(ledger, '2026-11').value as { stopped: boolean; actual: number; retained: number };
+  assert.equal(view.actual + view.retained, 0);
+  assert.equal(view.stopped, false);
+  assert.throws(() => updateBudget(ledger, '2026-11', {
+    id: 'new-month', maximum: 250_000, purpose: 'support', rateVersion: 'mock-p3-summary'
+  }), { status: 429 });
+});
+
+test('P5C fixed clock: two shared service instances reserve and dispatch one periodic window', async () => {
+  const f = await phaseOneFixture();
+  await f.prepare();
+  const capture = await f.pair();
+  await capture.send([capture.event({ state: 'final', finalReason: 'idle', text: '話題：会場。合成字幕です。' })]);
+  const mock = meetingSharedMock();
+  let calls = 0;
+  const provider = {
+    generateShared(...args: Parameters<typeof mock.generateShared>) {
+      calls++;
+      return mock.generateShared(...args);
+    }
+  };
+  const first = sharedMeetingAi(f.store, f.clock, provider);
+  const second = sharedMeetingAi(f.store, f.clock, provider);
+  const jobs = await Promise.all([first.runPeriodic(f.roomId, f.host), second.runPeriodic(f.roomId, f.host)]);
+  assert.equal(calls, 1);
+  assert.equal((jobs[0] as { jobId: string }).jobId, (jobs[1] as { jobId: string }).jobId);
+  const budget = await f.lifecycle.budget(f.operator, 'view') as { counts: Record<string, number> };
+  assert.equal(budget.counts.summary, 1);
+});
