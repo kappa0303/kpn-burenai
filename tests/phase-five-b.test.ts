@@ -28,7 +28,7 @@ test('P5B 4端末の認可付き変更なしポーリングと取得連番の論
   const ai = sharedMeetingAi(store, f.clock);
   const afterStatus = { ...counts };
   for (const participant of participants) await ai.read(f.roomId, participant, 'ai-limits');
-  assert.equal(counts.reads - afterStatus.reads, 16);
+  assert.equal(counts.reads - afterStatus.reads, 20);
   assert.equal(counts.writes, before.writes);
   await assert.rejects(ai.read(f.roomId, f.outsider, 'ai-limits'), { status: 403 });
   await f.operate(f.host, 'revoke', { memberId: designated.memberId });

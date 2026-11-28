@@ -11,8 +11,8 @@ import { assertAiSize, readAi } from '../apps/api/src/core/ai-state';
 import { coreServer } from '../apps/api/src/core/http';
 import type { Room } from '../apps/api/src/core/models';
 import { aiKey, roomKey } from '../apps/api/src/core/rooms';
-import { budgetKey } from '../apps/api/src/core/lifecycle';
-import type { Budget } from '../apps/api/src/core/lifecycle';
+import { budgetKey, recordSyntheticBudgetEvidence } from '../apps/api/src/core/budget';
+import type { BudgetSummary } from '@kpn/contracts';
 import { memoryStore } from '../apps/api/src/core/store';
 import type { Store } from '../apps/api/src/core/store';
 import { phaseOneFixture, verifySynthetic } from './p1-fixture';
@@ -175,8 +175,8 @@ test('P3 invalid output, fabricated evidence, timeouts, unknown usage and mid-ru
     assert.equal((result as { status: string }).status,
       scenario === 'unknown-usage' ? 'complete' : scenario === 'revoked' ? 'cancelled' : 'failed');
   }
-  const ledger = await f.store.transact([budgetKey], records => ({ value: records.get(budgetKey) as Budget }));
-  assert.equal(ledger.reservations.filter(entry => entry.status === 'pending').length, 3);
+  const ledger = await f.lifecycle.budget(f.operator, 'view') as BudgetSummary;
+  assert.equal(ledger.reconciliationCount, 3);
   const privateProvider = meetingPrivateMock();
   const privateAsk = privateMeetingAi(f.store, f.clock, { async generatePrivate(input, signal) {
     const output = await privateProvider.generatePrivate(input, signal);
@@ -236,7 +236,7 @@ test('P3 budget gate rejects without dispatch and settlement failure prevents pu
   let failSettlement = false;
   const backing = memoryStore();
   const store: Store = { transact(keys, run) {
-    if (failSettlement && keys.length === 1 && keys[0] === budgetKey) {
+    if (failSettlement && keys.length === 2 && keys[0] === budgetKey && keys[1]?.startsWith('budgetreservations/')) {
       return Promise.reject(new Error('synthetic-settlement-failure'));
     }
     return backing.transact(keys, run);
@@ -251,11 +251,15 @@ test('P3 budget gate rejects without dispatch and settlement failure prevents pu
     calls++;
     return mock.generateShared(input, signal);
   } });
-  await f.lifecycle.budget(f.operator, 'reserve', { id: 'ceiling', maximum: 435_000_000,
+  await f.lifecycle.budget(f.operator, 'reserve', { id: 'ceiling', maximum: 390_000_000,
     purpose: 'support', rateVersion: 'synthetic' });
   await assert.rejects(ai.runPeriodic(f.roomId, f.host), { status: 429 });
   assert.equal(calls, 0);
-  await f.lifecycle.budget(f.operator, 'settle', { id: 'ceiling', outcome: 'not-dispatched', actual: null });
+  await recordSyntheticBudgetEvidence(store, {
+    reservationId: 'ceiling', rateVersion: 'synthetic', kind: 'synthetic', reference: 'ceiling-proof', outcome: 'not-dispatched'
+  });
+  await f.lifecycle.budget(f.operator, 'settle', { id: 'ceiling', outcome: 'not-dispatched', actual: null,
+    evidenceKind: 'synthetic', evidenceRef: 'ceiling-proof', operationId: 'release-ceiling', confirm: true });
   failSettlement = true;
   await assert.rejects(ai.runPeriodic(f.roomId, f.host), /synthetic-settlement-failure/);
   assert.equal(calls, 1);

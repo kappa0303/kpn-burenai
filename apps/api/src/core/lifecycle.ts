@@ -1,108 +1,17 @@
-import { z } from 'zod';
-import { billingMonth, id, moneyMicroyen } from '@kpn/contracts';
 import type { Clock } from '@kpn/contracts';
 import type { Ledger, RequestIdentity } from './models';
-import { day, hostSession, aiKey, ledgerKey, minutesKey, roomKey, roomKeys, schema, sessionKey } from './rooms';
+import { day, hostSession, aiKey, ledgerKey, minutesKey, roomKey, roomKeys, sessionKey } from './rooms';
 import { reject, token } from './security';
 import { captionCollection } from './caption-storage';
 import type { Store } from './store';
-
-export const budgetKey = 'control/budget';
-const warning = 400_000_000;
-const ceiling = 450_000_000;
-const minutesFund = 15_000_000;
-const budgetInput = z.strictObject({ id, maximum: moneyMicroyen.positive().max(ceiling),
-  purpose: z.enum(['minutes', 'support']), rateVersion: id });
-const settlement = z.strictObject({ id, outcome: z.enum(['known', 'unknown', 'not-dispatched']), actual: moneyMicroyen.max(1_000_000_000).nullable() });
-export type Entry = z.output<typeof budgetInput> & {
-  month: string; status: 'reserved' | 'pending' | 'settled' | 'released'; actual: number | null
-};
-export type Budget = { reservations: Entry[] };
+import { budgetService } from './budget';
 
 function operator(records: ReadonlyMap<string, unknown>, actor: RequestIdentity, now: number, write: boolean) {
   if (hostSession(records, actor, now, write).role !== 'operator') reject(403, 'forbidden');
 }
 
-function amounts(budget: Budget, month: string) {
-  let actual = 0;
-  let retained = 0;
-  let minutes = 0;
-  for (const entry of budget.reservations) {
-    if (entry.status === 'settled' && entry.month === month) {
-      actual += entry.actual!;
-      if (entry.purpose === 'minutes') minutes += entry.actual!;
-    }
-    if (entry.status === 'reserved' || entry.status === 'pending') {
-      retained += entry.maximum;
-      if (entry.purpose === 'minutes' && entry.month === month) minutes += entry.maximum;
-    }
-  }
-  return { actual, retained, minutes, earmarked: Math.max(0, minutesFund - minutes) };
-}
-
-export function updateBudget(ledger: Budget, month: string,
-  reserve: z.output<typeof budgetInput> | null = null, settle: z.output<typeof settlement> | null = null) {
-  if (reserve) {
-    const existing = ledger.reservations.find(entry => entry.id === reserve.id);
-    if (existing) {
-      if (existing.maximum !== reserve.maximum || existing.purpose !== reserve.purpose ||
-          existing.rateVersion !== reserve.rateVersion) reject(409, 'conflict');
-      return { value: existing };
-    }
-    const current = amounts(ledger, month);
-    if (ledger.reservations.length >= 2000 || current.actual + current.retained + reserve.maximum +
-        (reserve.purpose === 'minutes' ? Math.max(0, current.earmarked - reserve.maximum) : current.earmarked) > ceiling) {
-      reject(429, 'limit');
-    }
-    const entry: Entry = { ...reserve, month, status: 'reserved', actual: null };
-    ledger.reservations.push(entry);
-    return { value: entry, writes: { [budgetKey]: ledger } };
-  }
-  if (settle) {
-    const entry = ledger.reservations.find(value => value.id === settle.id);
-    if (!entry) reject(404, 'not-found');
-    if ((settle.outcome === 'known') !== (settle.actual !== null)) reject(400, 'invalid-input');
-    const status = settle.outcome === 'known' ? 'settled' : settle.outcome === 'unknown' ? 'pending' : 'released';
-    if (entry.status === status && entry.actual === settle.actual) return { value: entry };
-    if (entry.status === 'settled' || entry.status === 'released' ||
-        entry.status === 'pending' && status === 'released') reject(409, 'conflict');
-    entry.status = status;
-    entry.actual = settle.actual;
-    return { value: entry, writes: { [budgetKey]: ledger } };
-  }
-  const current = amounts(ledger, month);
-  const pending = ledger.reservations.filter(entry => entry.status === 'pending').reduce((sum, entry) => sum + entry.maximum, 0);
-  const counts: Record<string, number> = Object.create(null);
-  for (const entry of ledger.reservations) {
-    if (entry.month !== month || !entry.rateVersion.startsWith('mock-p3-')) continue;
-    const feature = entry.rateVersion.slice('mock-p3-'.length);
-    counts[feature] = (counts[feature] ?? 0) + 1;
-  }
-  return { value: { month, ...current, pending, reserved: current.retained - pending, counts,
-    target: 500_000_000, remaining: Math.max(0, ceiling - current.actual - current.retained - current.earmarked), warning: current.actual + current.retained >= warning,
-    stopped: current.actual + current.retained + current.earmarked >= ceiling, ceiling } };
-}
-
-export function aiBudgetPolicy(ledger: Budget, now: number) {
-  const totals = amounts(ledger, billingMonth(() => now));
-  const used = totals.actual + totals.retained;
-  return { periodicSeconds: used >= warning ? 240 : 120,
-    maxPerMinute: used >= warning ? 2 : 8, highLoadAllowed: used < warning,
-    regenerationAllowed: used < warning, stopped: used + totals.earmarked >= ceiling };
-}
-
 export function lifecycleService(store: Store, clock: Clock) {
-  function budget(actor: RequestIdentity, action: 'view' | 'reserve' | 'settle', raw?: unknown) {
-    const reserve = action === 'reserve' ? schema(budgetInput, raw) : null;
-    const settle = action === 'settle' ? schema(settlement, raw) : null;
-    return store.transact<object>([budgetKey, sessionKey(actor.credential)], records => {
-      const now = clock();
-      operator(records, actor, now, action !== 'view');
-      const ledger = (records.get(budgetKey) as Budget | undefined) ?? { reservations: [] };
-      const month = billingMonth(() => now);
-      return updateBudget(ledger, month, reserve, settle);
-    });
-  }
+  const budget = budgetService(store, clock);
 
   async function deleteRoom(actor: RequestIdentity | undefined, roomId: string) {
     const keys = [...roomKeys(roomId), aiKey(roomId), minutesKey(roomId), ...(actor ? [sessionKey(actor.credential)] : [])];

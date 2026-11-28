@@ -14,7 +14,7 @@ try {
   const [mode, ...extra] = process.argv.slice(2);
   if (extra.length || (mode !== 'auth' && mode !== 'full')) throw new Error();
   const tests = ['tests/emulator-auth.integration.ts'];
-  if (mode === 'full') tests.push('tests/emulator-firestore.integration.ts', 'tests/emulator-core.integration.ts', 'tests/emulator-capacity.integration.ts');
+  if (mode === 'full') tests.push('tests/emulator-budget.integration.ts', 'tests/emulator-firestore.integration.ts', 'tests/emulator-core.integration.ts', 'tests/emulator-capacity.integration.ts');
   const result = spawnSync(process.execPath, ['--import', 'tsx', '--test', '--test-concurrency=1', ...tests], { env, stdio: 'inherit' });
   process.exitCode = result.status ?? 1;
 } catch {

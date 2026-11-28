@@ -1,3 +1,4 @@
+import { recordSyntheticBudgetEvidence } from '../apps/api/src/core/budget';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
@@ -164,21 +165,26 @@ test('P1 予算の同時予約・枠保持・再送・月跨ぎ・不明精算',
   const f = await phaseOneFixture();
   const reserve = (id: string, maximum: number, purpose = 'support') =>
     f.lifecycle.budget(f.operator, 'reserve', { id, maximum, rateVersion: 'synthetic', purpose });
-  const race = await Promise.allSettled([reserve('one', 420_000_000), reserve('two', 420_000_000)]);
+  const race = await Promise.allSettled([reserve('one', 390_000_000), reserve('two', 390_000_000)]);
   assert.equal(race.filter(result => result.status === 'fulfilled').length, 1);
   assert.equal((race[1] as PromiseRejectedResult).reason.status, 429);
-  assert.deepEqual(await reserve('one', 420_000_000), (race[0] as PromiseFulfilledResult<object>).value);
+  assert.deepEqual(await reserve('one', 390_000_000), (race[0] as PromiseFulfilledResult<object>).value);
   await assert.rejects(reserve('extra', 20_000_000), fails(429));
   await reserve('minutes', 15_000_000, 'minutes');
-  await f.lifecycle.budget(f.operator, 'settle', { id: 'one', outcome: 'unknown', actual: null });
-  await f.lifecycle.budget(f.operator, 'settle', { id: 'minutes', outcome: 'known', actual: 10_000_000 });
+  await recordSyntheticBudgetEvidence(f.store, {
+    reservationId: 'minutes', rateVersion: 'synthetic', reference: 'minutes-receipt', kind: 'synthetic',
+    outcome: 'known', actual: 10_000_000, usageMonth: '2026-11', billingMonth: '2026-11'
+  });
+  await f.lifecycle.budget(f.operator, 'settle', { id: 'minutes', outcome: 'known', actual: 10_000_000,
+    evidenceRef: 'minutes-receipt', evidenceKind: 'synthetic', operationId: 'minutes-record', confirm: true });
   f.advance(4 * day);
   const operator = await f.rooms.login({ email: 'operator@example.invalid', password: 'synthetic-password' });
   const otherHost = await f.rooms.login({ email: 'host@example.invalid', password: 'synthetic-password' });
   const report = await f.lifecycle.budget(operator, 'view') as { actual: number; retained: number; warning: boolean };
-  assert.deepEqual([report.actual, report.retained, report.warning], [0, 420_000_000, true]);
+  assert.deepEqual([report.actual, report.retained, report.warning], [0, 390_000_000, true]);
   await assert.rejects(f.lifecycle.budget(otherHost, 'view'), fails(403));
-  await assert.rejects(f.lifecycle.budget(operator, 'settle', { id: 'one', outcome: 'not-dispatched', actual: null }), fails(409));
+  await assert.rejects(f.lifecycle.budget(operator, 'settle', { id: 'one', outcome: 'not-dispatched', actual: null,
+    evidenceRef: 'missing', evidenceKind: 'synthetic', operationId: 'release', confirm: true }), fails(409));
 });
 
 test('P1 削除途中の障害でも遮断し、再試行で消去を確認', async () => {

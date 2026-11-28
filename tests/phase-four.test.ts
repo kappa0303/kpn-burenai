@@ -127,7 +127,7 @@ test('P4 4人の合成HTTP会議、10支援、予算停止、終了、議事録�
     assert.equal((await action(host, 'state', { action: 'resume' })).status, 200);
 
     assert.equal((await fetchApi('/admin/budget/reserve', operator,
-      { id: 'synthetic-ceiling', maximum: 435_000_000, purpose: 'support', rateVersion: 'synthetic' })).status, 200);
+      { id: 'synthetic-ceiling', maximum: 390_000_000, purpose: 'support', rateVersion: 'synthetic' })).status, 200);
     assert.equal((await room('private', third, { ...question, requestId: 'budget' })).status, 429);
     const ending = { data: { action: 'end' }, opId: 'end', expectedVersion: (await f.status()).version };
     assert.equal((await room('state', host, ending)).status, 200);

@@ -3,9 +3,10 @@ import { billingMonth, meetingSharedRequest } from '@kpn/contracts';
 import type { Clock, MeetingEvidence, MeetingSharedProvider } from '@kpn/contracts';
 import { meetingSharedMock } from '@kpn/ai-mock';
 import { gaps, recentContext, referencedContext, selectContext } from './ai-context';
-import { eligible, mockMaximum, readBudget, requestBase, requestKeys, reserveAi, runMock } from './ai-gate';
+import { eligible, requestBase, requestKeys, reserveAi, runMock } from './ai-gate';
 import { readAi, stateReferences, validatedState } from './ai-state';
-import { aiBudgetPolicy, budgetKey, updateBudget } from './lifecycle';
+import { aiBudgetPolicy, budgetKey, budgetSummary, claimMock, mockMaximum, readReservation, reservationKey, settleMock, verifyMockClaim } from './budget';
+import type { MockUsage } from './budget';
 import type { RequestIdentity, Room } from './models';
 import { aiKey, currentRoom, minutesKey, notify, roomKey, roomKeys, schema } from './rooms';
 import { Refused, reject, token } from './security';
@@ -44,8 +45,8 @@ function available(records: ReadonlyMap<string, unknown>, roomId: string, now: n
 }
 
 function reservationFor(records: ReadonlyMap<string, unknown>, id: string) {
-  return readBudget(records).reservations.find(entry => entry.id === id && entry.purpose === 'minutes' &&
-    entry.rateVersion === 'mock-p3-minutes' && entry.maximum === mockMaximum);
+  const entry = readReservation(records, id);
+  return entry?.purpose === 'minutes' && entry.feature === 'minutes' && entry.source !== 'manual' && entry.maximum === mockMaximum ? entry : undefined;
 }
 
 function authorized(records: ReadonlyMap<string, unknown>, roomId: string, job: Job, now: number) {
@@ -58,7 +59,8 @@ function authorized(records: ReadonlyMap<string, unknown>, roomId: string, job: 
       minutes.job.consentVersion !== job.consentVersion || minutes.job.dataVersion !== job.dataVersion ||
       !consented(current.room, now) || current.room.generation !== job.generation ||
       current.room.consentVersion !== job.consentVersion || current.room.cursor !== job.dataVersion ||
-      reservationFor(records, job.id)?.status !== 'reserved') return undefined;
+      reservationFor(records, job.id)?.status !== 'reserved' ||
+      job.stage === 'dispatching' && !verifyMockClaim(records, job.id, now)) return undefined;
   return current;
 }
 
@@ -69,9 +71,9 @@ function fallback(version: number, status: MinutesStatus): Minutes {
 export function minutesService(store: Store, clock: Clock, provider: MeetingSharedProvider = meetingSharedMock()) {
   async function process(roomId: string) {
     const key = minutesKey(roomId);
-    const keys = [...roomKeys(roomId), aiKey(roomId), key, budgetKey];
     const jobId = token();
-    const job = await store.transact<Job | undefined>(keys, records => {
+    const keys = [...roomKeys(roomId), aiKey(roomId), key, budgetKey, reservationKey(jobId)];
+    const job = await store.transact<Job | undefined>(keys, async (records, reads) => {
       const now = clock();
       const current = available(records, roomId, now);
       if (!current || current.room.state !== 'ended') return { value: undefined };
@@ -84,18 +86,19 @@ export function minutesService(store: Store, clock: Clock, provider: MeetingShar
       };
       if (before.state === 'running') {
         if (before.job && before.job.until > now) return { value: undefined };
-        const entry = before.job && reservationFor(records, before.job.id);
-        const settlement = entry?.status === 'reserved' ? updateBudget(readBudget(records), billingMonth(() => now), null, {
-          id: entry.id, outcome: before.job?.stage === 'reserved' ? 'not-dispatched' : 'unknown', actual: null
-        }).writes : undefined;
+        const previous = before.job;
+        const budgetRecords = previous ? new Map([...records, ...await reads.get([reservationKey(previous.id)])]) : records;
+        const entry = previous && reservationFor(budgetRecords, previous.id);
+        const settlement = entry?.status === 'reserved' ? (await settleMock(budgetRecords, reads, entry.id,
+          previous?.stage === 'reserved' ? 'not-dispatched' : 'unknown')).writes : undefined;
         return complete('revoked', settlement);
       }
       if (!consented(room, now)) return complete('refused');
       let reservation;
       try {
-        reservation = reserveAi(readBudget(records), now, jobId, 'minutes', 'minutes');
+        reservation = await reserveAi(records, reads, now, jobId, 'minutes', Math.min(ledger.expires, now + 12000));
       } catch (error) {
-        if (!(error instanceof Refused) || error.status !== 429) throw error;
+        if (!(error instanceof Refused) || error.status !== 429 && error.status !== 503) throw error;
         return complete('budget');
       }
       const claimed: Job = {
@@ -109,18 +112,15 @@ export function minutesService(store: Store, clock: Clock, provider: MeetingShar
     });
     if (!job) return;
 
-    type Usage = number | 'unknown' | 'not-dispatched';
-    async function finish(activeJob: Job, usage: Usage, draft?: Omit<Minutes, 'version'>, authorizedOnReceipt = false) {
-      await store.transact(keys, records => {
+    async function finish(activeJob: Job, usage: MockUsage, draft?: Omit<Minutes, 'version'>, authorizedOnReceipt = false, invokedAt?: number) {
+      await store.transact(keys, async (records, reads) => {
         const now = clock();
         const entry = reservationFor(records, jobId);
         const current = available(records, roomId, now);
         const active = records.get(key) as Minutes | undefined;
         const mayPublish = authorizedOnReceipt && !!authorized(records, roomId, activeJob, now);
-        const canSettle = entry?.status === 'reserved' || entry?.status === 'pending' && typeof usage === 'number';
-        const settlement = canSettle ? updateBudget(readBudget(records), billingMonth(() => now), null, {
-          id: jobId, outcome: typeof usage === 'number' ? 'known' : usage, actual: typeof usage === 'number' ? usage : null
-        }).writes : undefined;
+        const canSettle = entry?.status === 'reserved' || entry?.status === 'pending' && typeof usage !== 'string';
+        const settlement = canSettle ? (await settleMock(records, reads, jobId, usage, invokedAt)).writes : undefined;
         if (current?.room.state !== 'ended' || active?.job?.id !== jobId || active.state !== 'running') {
           return { value: null, writes: settlement };
         }
@@ -162,7 +162,7 @@ export function minutesService(store: Store, clock: Clock, provider: MeetingShar
       const draft: Omit<Minutes, 'version'> = { state: 'draft', text, refs, source: 'structured' };
 
       const input = schema(meetingSharedRequest, {
-        ...requestBase(roomId, room, job.until, jobId, jobId, context, gapList.length > 0),
+        ...requestBase(roomId, room, job.until, jobId, jobId, context, gapList.length > 0, reservationFor(records, job.id)!.rateVersion),
         scope: 'shared', purpose: 'minutes', currentTopic: null, agendaTitles: []
       });
       return { value: { input, context, draft } };
@@ -173,13 +173,14 @@ export function minutesService(store: Store, clock: Clock, provider: MeetingShar
     const approved = await store.transact(keys, records => {
       if (!authorized(records, roomId, job, clock())) return { value: false };
       const active = records.get(key) as Minutes;
-      return { value: true, writes: { [key]: { ...active, job: dispatching } } };
+      return { value: true, writes: { ...claimMock(records, job.id, clock()), [key]: { ...active, job: dispatching } } };
     });
     // Re-read after claiming dispatch. No asynchronous work between the returned decision and invocation.
     if (!approved || !await store.transact(keys, records => ({
       value: !!authorized(records, roomId, dispatching, clock())
     })) || clock() >= job.until) return finish(dispatching, 'not-dispatched');
 
+    const invokedAt = clock();
     const outcome = await runMock(input, context, signal => provider.generateShared(input, signal));
     const authorizedOnReceipt = await store.transact(keys, records => ({
       value: !!authorized(records, roomId, dispatching, clock())
@@ -194,12 +195,12 @@ export function minutesService(store: Store, clock: Clock, provider: MeetingShar
         draft.refs = [...(draft.refs ?? []), ...notes.flatMap(item => item.refs)].slice(0, 64);
       }
     }
-    await finish(dispatching, outcome.usage, draft, authorizedOnReceipt);
+    await finish(dispatching, outcome.usage, draft, authorizedOnReceipt, invokedAt);
   }
 
   function access(roomId: string, actor: RequestIdentity, action: 'read' | 'edit' | 'regenerate', raw?: unknown) {
     const key = minutesKey(roomId);
-    return store.transact<object>([...requestKeys(roomId, actor), key, ...(action === 'regenerate' ? [budgetKey] : [])], records => {
+    return store.transact<object>([...requestKeys(roomId, actor), key, ...(action === 'regenerate' ? [budgetKey] : [])], async (records, reads) => {
       const { room, person, ledger } = eligible(records, roomId, actor, clock(), action !== 'read');
       if (room.state !== 'ended') reject(409, 'conflict');
       const before = (records.get(key) as Minutes | undefined) ?? queuedMinutes;
@@ -209,7 +210,7 @@ export function minutesService(store: Store, clock: Clock, provider: MeetingShar
       if (!person.host) reject(403, 'forbidden');
       if (action === 'regenerate') {
         if (!consented(room, clock())) reject(403, 'forbidden');
-        if (!aiBudgetPolicy(readBudget(records), clock()).regenerationAllowed) reject(429, 'budget');
+        if (!aiBudgetPolicy(await budgetSummary(records, reads, billingMonth(clock))).regenerationAllowed) reject(429, 'budget');
       }
       const edit = action === 'edit' ? schema(editInput, raw) : undefined;
       const input = edit ?? schema(z.strictObject({ expectedVersion: z.number().int().positive() }), raw);

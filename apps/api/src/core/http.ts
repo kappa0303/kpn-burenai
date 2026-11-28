@@ -155,11 +155,13 @@ export function coreServer(store: Store, {
       response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Capture-Time, X-Capture-Nonce, X-Capture-Signature');
       return {};
     }
+    const reservation = /^\/api\/admin\/budget\/reservations\/([A-Za-z0-9_-]{1,128})$/.exec(path);
     const deletion = /^\/api\/admin\/deletion\/([A-Za-z0-9_-]{1,128})$/.exec(path);
     if (request.method === 'GET') {
       if (request.headers.origin && request.headers.origin !== origin) reject(403, 'forbidden');
       if (path === '/api/admin/deletion') return lifecycle.report(identity(request));
       if (room?.[2] === 'minutes' && !url.search) return minutes.access(room[1]!, identity(request), 'read');
+      if (reservation && !url.search) return lifecycle.budget(identity(request), 'lookup', reservation[1]);
       if (path === '/api/admin/budget') return lifecycle.budget(identity(request), 'view');
       if (room && (room[2] === 'status' || room[2] === 'snapshot' || room[2] === 'sync')) {
         const asOf = url.searchParams.getAll(room[2] === 'snapshot' ? 'page' : 'after');
@@ -230,6 +232,8 @@ export function coreServer(store: Store, {
       return rooms.mutate(roomId, actor, room[2]!, data);
     }
     if (path === '/api/admin/budget/reserve') return lifecycle.budget(actor, 'reserve', data);
+    if (path === '/api/admin/budget/migrate') return lifecycle.budget(actor, 'migrate');
+    if (path === '/api/admin/budget/settings') return lifecycle.budget(actor, 'settings', data);
     if (path === '/api/admin/budget/settle') return lifecycle.budget(actor, 'settle', data);
     if (deletion) return lifecycle.deleteRoom(actor, deletion[1]!);
     return reject(404, 'not-found');

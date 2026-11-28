@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { meetingSharedMock } from '@kpn/ai-mock';
 import type { MeetingSharedProvider, MeetingSharedRequest } from '@kpn/contracts';
-import { budgetKey } from '../apps/api/src/core/lifecycle';
-import type { Budget } from '../apps/api/src/core/lifecycle';
+import { budgetKey, reservationKey, settleMock } from '../apps/api/src/core/budget';
+import type { BudgetEntry } from '../apps/api/src/core/budget';
 import { minutesService } from '../apps/api/src/core/minutes';
 import type { Ledger, Room } from '../apps/api/src/core/models';
 import { aiKey, ledgerKey, minutesKey, roomKey } from '../apps/api/src/core/rooms';
@@ -17,6 +17,7 @@ const syntheticText = '会場は検討中です。宿題は合成の見積もり
 async function setup(generate?: MeetingSharedProvider['generateShared']) {
   const memory = memoryStore();
   const calls: MeetingSharedRequest[] = [];
+  let failPublication = false;
   let interrupt: { stage: Stage; run: () => Promise<unknown> } | undefined;
   const store: Store = { ...memory, async transact<T>(...args: Parameters<typeof memory.transact<T>>) {
     let stage: Stage | undefined;
@@ -28,6 +29,10 @@ async function setup(generate?: MeetingSharedProvider['generateShared']) {
         stage = record?.job?.stage;
         if (typeof mutation.value === 'object' && mutation.value && 'input' in mutation.value) stage = 'context';
         if (!mutation.writes && mutation.value === true && calls.length) stage = 'received';
+      }
+      if (failPublication && key && Object.entries(mutation.writes ?? {}).some(([storage, value]) =>
+        storage.startsWith('budgetreservations/') && (value as BudgetEntry | null)?.status === 'settled')) {
+        throw new Error('synthetic-atomic-commit-failure');
       }
       return mutation;
     });
@@ -52,8 +57,9 @@ async function setup(generate?: MeetingSharedProvider['generateShared']) {
   }>;
   const end = () => fixture.operate(host, 'state', { action: 'end' });
   const revoke = async () => fixture.operate(host, 'consent', { version: (await fixture.status()).consentVersion, accept: false });
-  const entries = () => store.transact([budgetKey], records => ({
-    value: ((records.get(budgetKey) as Budget | undefined)?.reservations ?? []).filter(entry => entry.purpose === 'minutes')
+  const entries = () => store.transact([], async (_records, reads) => ({
+    value: [...(await reads.page('budgetreservations', { limit: 100 })).values()]
+      .map(entry => entry as BudgetEntry).filter(entry => entry.purpose === 'minutes')
   }));
   const process = () => service.process(roomId);
   const update = <T extends object>(key: string, change: (record: T) => void) =>
@@ -68,6 +74,7 @@ async function setup(generate?: MeetingSharedProvider['generateShared']) {
   await capture.send([capture.event({ text: syntheticText, state: 'final', finalReason: 'idle' })]);
   return { ...fixture, calls, read, end, revoke, entries, process, service, provider, update,
     interruptAt(stage: Stage, run: () => Promise<unknown>) { interrupt = { stage, run }; },
+    injectPublicationFailure() { failPublication = true; },
     assertReached() { assert.equal(interrupt, undefined); }
   };
 }
@@ -135,9 +142,11 @@ const preDispatch: { name: string; stage: Stage; change: (f: Setup) => Promise<u
   { name: 'deletion before provider', stage: 'dispatching', inaccessible: true,
     change: async f => { await f.operate(f.host, 'delete', {}); await f.lifecycle.deleteRoom(f.operator, f.roomId); } },
   { name: 'budget reservation released before provider', stage: 'dispatching',
-    change: async f => f.lifecycle.budget(f.operator, 'settle', {
-      id: (await f.entries())[0]!.id, outcome: 'not-dispatched', actual: null
-    }) }
+    change: async f => {
+      const entry = (await f.entries())[0]!;
+      await f.store.transact([budgetKey, reservationKey(entry.id)], (records, reads) =>
+        settleMock(records, reads, entry.id, 'not-dispatched'));
+    } }
 ];
 
 for (const { name, stage, change, inaccessible } of preDispatch) {
@@ -201,7 +210,7 @@ for (const change of ['quarantine', 'job expiry', 'manual edit'] as const) {
 
 test('R15 minutes without an accepted reservation never reach the provider', async () => {
   const f = await setup();
-  await f.lifecycle.budget(f.operator, 'reserve', { id: 'ceiling', maximum: 450_000_000, purpose: 'minutes', rateVersion: 'synthetic' });
+  await f.lifecycle.budget(f.operator, 'reserve', { id: 'ceiling', maximum: 405_000_000, purpose: 'minutes', rateVersion: 'synthetic' });
   await f.end();
   await f.process();
   assert.equal((await f.read()).aiStatus, 'budget');
@@ -231,4 +240,18 @@ test('R09/R16 ended data predating the minutes consent evidence is manual-only',
   assert.equal((await f.read()).aiStatus, 'refused');
   assert.equal(f.calls.length, 0);
   assert.deepEqual(await f.entries(), []);
+});
+
+test('R09/R15 failure between minutes publication and budget commit leaves both uncommitted', async () => {
+  const f = await setup();
+  await f.end();
+  f.injectPublicationFailure();
+  await assert.rejects(f.process(), /synthetic-atomic-commit-failure/);
+  assert.equal((await f.read()).state, 'running');
+  assert.equal((await f.entries())[0]?.status, 'reserved');
+  f.advance(12001);
+  await f.process();
+  assert.equal((await f.read()).aiStatus, 'revoked');
+  assert.equal((await f.entries())[0]?.status, 'pending');
+  assert.equal(f.calls.length, 1);
 });

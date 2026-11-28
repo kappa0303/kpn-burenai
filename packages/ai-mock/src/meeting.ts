@@ -22,9 +22,13 @@ const signals = [
 ] as const;
 
 function generate(input: Request, scenario: Scenario): unknown {
+  const usageReceipt = input.rateVersion && {
+    reservationId: input.reservationId, rateVersion: input.rateVersion, reference: input.reservationId, input: 0, output: 0
+  };
   if (scenario === 'invalid-output') return { status: 'ok', unexpected: true };
   if (scenario === 'timeout' || scenario === 'revoked' || scenario === 'refused' || scenario === 'rate-limited') {
-    return { status: scenario, usage: scenario === 'timeout' ? null : 0 };
+    return { status: scenario, usage: scenario === 'timeout' ? null : 0,
+      ...(usageReceipt && scenario !== 'timeout' && { usageReceipt }) };
   }
   const context = input.context;
   const latest = context.at(-1);
@@ -69,6 +73,7 @@ function generate(input: Request, scenario: Scenario): unknown {
     status: 'ok', scope: input.scope, requestId: input.requestId,
     certainty: latest && (items.length || periodic) ? 'limited' : 'insufficient',
     usage: scenario === 'unknown-usage' ? null : 0,
+    ...(usageReceipt && scenario !== 'unknown-usage' && { usageReceipt }),
     topic: periodic && latest ? {
       title: [...(title || agendaTitle || sharedTopic || latest.text)].slice(0, 20).join(''),
       summary: [...latest.text].slice(0, 60).join(''), refs: [latest.ref]

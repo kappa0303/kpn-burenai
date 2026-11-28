@@ -13,8 +13,8 @@ export const verifySynthetic = async (email: string, password: string) => {
   return { id: email, role: email === 'operator@example.invalid' ? 'operator' as const : 'host' as const };
 };
 
-export async function phaseOneFixture(store: Store = memoryStore()) {
-  let now = fixedNow;
+export async function phaseOneFixture(store: Store = memoryStore(), startTime = fixedNow) {
+  let now = startTime;
   const clock = () => now;
   const rooms = roomService(store, clock, verifySynthetic);
   const captions = captionService(store, clock);

@@ -4,8 +4,7 @@ import { test } from 'node:test';
 import { meetingSharedMock } from '@kpn/ai-mock';
 import { privateMeetingAi } from '../apps/api/src/core/ai-private';
 import { sharedMeetingAi } from '../apps/api/src/core/ai-shared';
-import { updateBudget } from '../apps/api/src/core/lifecycle';
-import type { Budget } from '../apps/api/src/core/lifecycle';
+import { budgetKey, recordSyntheticBudgetEvidence } from '../apps/api/src/core/budget';
 import { minutesService } from '../apps/api/src/core/minutes';
 import { roomKey } from '../apps/api/src/core/rooms';
 import type { Room } from '../apps/api/src/core/models';
@@ -111,17 +110,43 @@ test('P5C Q-01 fixed clock: same-text final revision leaves periodic summary wit
   assert.equal((await timeline()).summary, null);
 });
 
-test('P5C Q-02: settled historical entries exhaust capacity despite zero current-month usage', () => {
-  const ledger: Budget = { reservations: Array.from({ length: 2000 }, (_, i) => ({
+test('Q-02 2,000 settled legacy reservations migrate and do not block the new JST month', async () => {
+  const f = await phaseOneFixture();
+  const reservations = Array.from({ length: 2000 }, (_, i) => ({
     id: 'historical-' + i, maximum: 250_000, purpose: 'support', rateVersion: 'mock-p3-summary',
-    month: '2026-10', status: 'settled', actual: 0
-  })) };
-  const view = updateBudget(ledger, '2026-11').value as { stopped: boolean; actual: number; retained: number };
-  assert.equal(view.actual + view.retained, 0);
-  assert.equal(view.stopped, false);
-  assert.throws(() => updateBudget(ledger, '2026-11', {
-    id: 'new-month', maximum: 250_000, purpose: 'support', rateVersion: 'mock-p3-summary'
-  }), { status: 429 });
+    month: '2026-10', status: 'settled', actual: 250_000
+  }));
+  console.log('legacy budget JSON payload bytes', Buffer.byteLength(JSON.stringify({ reservations })));
+  await f.store.transact([budgetKey], () => ({ value: null, writes: { [budgetKey]: { reservations } } }));
+  const reserve = () => f.lifecycle.budget(f.operator, 'reserve', {
+    id: 'new-month', maximum: 250_000, purpose: 'support', rateVersion: 'synthetic'
+  });
+  await assert.rejects(reserve(), { status: 503 });
+  for (let page = 0; page < 20; page++) {
+    assert.deepEqual(await f.lifecycle.budget(f.operator, 'migrate'), { complete: page === 19, migrated: (page + 1) * 100 });
+  }
+  assert.match(JSON.stringify(await reserve()), /"status":"reserved"/);
+  const view = await f.lifecycle.budget(f.operator, 'view') as { stopped: boolean; actual: number; retained: number };
+  assert.deepEqual([view.stopped, view.actual, view.retained], [false, 0, 250_000]);
+  const replay = await f.lifecycle.budget(f.operator, 'reserve', {
+    id: 'historical-0', maximum: 250_000, purpose: 'support', rateVersion: 'mock-p3-summary'
+  });
+  assert.match(JSON.stringify(replay), /"status":"settled"/);
+  await recordSyntheticBudgetEvidence(f.store, {
+    reservationId: 'new-month', rateVersion: 'synthetic', kind: 'synthetic', reference: 'new-month-proof',
+    outcome: 'known', actual: 1, usageMonth: '2026-11', billingMonth: '2026-11'
+  });
+  await f.lifecycle.budget(f.operator, 'settle', {
+    id: 'new-month', operationId: 'new-month-settled', evidenceKind: 'synthetic',
+    evidenceRef: 'new-month-proof', outcome: 'known', actual: 1, confirm: true
+  });
+  f.advance(Date.parse('2026-11-30T15:00:00.000Z') - f.clock());
+  const nextOperator = await f.rooms.login({ email: 'operator@example.invalid', password: 'synthetic-password' });
+  const next = await f.lifecycle.budget(nextOperator, 'reserve', {
+    id: 'after-2001-settled', maximum: 250_000, purpose: 'support', rateVersion: 'synthetic'
+  });
+  assert.match(JSON.stringify(next), /"month":"2026-12","feature":"legacy"/);
+
 });
 
 test('P5C fixed clock: two shared service instances reserve and dispatch one periodic window', async () => {
