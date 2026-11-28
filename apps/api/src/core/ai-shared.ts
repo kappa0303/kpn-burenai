@@ -111,7 +111,7 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
     const purpose = support?.function ?? (question ? 'shared-chat' : 'summary');
     const fingerprint = digest(JSON.stringify([mode, support, question]));
     const keys = keysFor(roomId, actor);
-    type Dispatch = { input: MeetingSharedRequest; jobId: string; lines: CaptionLine[] };
+    type Dispatch = { input: MeetingSharedRequest; jobId: string; lines: CaptionLine[]; startedAt: number };
     type Immediate = { skipped: string } | { jobId: string; status: Job['state'] } |
       { status: 'complete'; answer: object; confirmed: object[] };
     const start = await store.transact<Dispatch | Immediate>(keys, records => {
@@ -184,12 +184,12 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
       // Support is requester-only. Its durable job contains metadata, never an answer.
       state.jobs.push(job);
       assertAiSize(state);
-      return { value: { input, jobId, lines }, writes: {
+      return { value: { input, jobId, lines, startedAt: now }, writes: {
         [aiKey(roomId)]: state, ...sharedChanges, ...reserveAi(budget, now, reservationId, 'support', purpose)
       } };
     });
     if (!('input' in start) || !start.input || !start.lines) return start;
-    const { input, jobId, lines } = start;
+    const { input, jobId, lines, startedAt } = start;
 
     function verify(records: ReadonlyMap<string, unknown>, now: number) {
       const current = eligible(records, roomId, actor, now, true);
@@ -250,7 +250,7 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
         const job = state.jobs.find(job => job.id === jobId);
         if (job?.state !== 'running') reject(409, 'conflict');
         job.state = 'complete';
-        if (mode === 'periodic') foldSummary(state, output, lines, now, input.generation);
+        if (mode === 'periodic') foldSummary(state, output, lines, startedAt, input.generation);
         if (question) {
           const post = state.messages.find(message => message.id === jobId);
           if (!post) reject(409, 'conflict');

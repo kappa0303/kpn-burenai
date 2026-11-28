@@ -38,6 +38,7 @@ test('P3 fixed clock, provisional revisions, duplicate windows, corrections, top
   const provider = meetingSharedMock();
   const ai = sharedMeetingAi(f.store, f.clock, { async generateShared(input, signal) {
     calls++;
+    f.advance(100); // Provider latency must not push the next scheduled window out.
     assert.equal(input.context.length, new Set(input.context.map(line => line.ref.eventId)).size);
     return provider.generateShared(input, signal);
   } });
@@ -64,11 +65,11 @@ test('P3 fixed clock, provisional revisions, duplicate windows, corrections, top
   await pair.send([pair.event({ ...final, seq: 55, revision: 55, text: '話題：会場。白を確認。' })]);
   assert.equal((await timeline()).summary, null);
   assert.equal((await timeline()).topics[0]?.needsReview, true);
-  await advanceWithCapture(f, 120_000);
+  await advanceWithCapture(f, 119_900);
   await tick();
   assert.equal((await timeline()).topics[0]?.version, 2);
   for (const [index, title] of ['予算', '会場'].entries()) {
-    await advanceWithCapture(f, 120_000);
+    await advanceWithCapture(f, 119_900);
     const at = new Date(f.clock()).toISOString();
     await pair.send([pair.event({ ...final, eventId: `return-${index}`, seq: 56 + index,
       firstSeenAt: at, capturedAt: at, text: `話題：${title}。確認を続けます。` })]);
@@ -78,7 +79,7 @@ test('P3 fixed clock, provisional revisions, duplicate windows, corrections, top
   assert.equal(current.currentTopicId, first.currentTopicId);
   assert.equal(current.topics[0]?.intervals.length, 2);
   assert.equal(current.topics.length, 2);
-  await advanceWithCapture(f, 120_000);
+  await advanceWithCapture(f, 119_900);
   assert.deepEqual(await tick(), { skipped: 'no-final-change' });
   assert.equal(calls, 4);
 });
