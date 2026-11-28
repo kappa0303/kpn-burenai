@@ -70,7 +70,9 @@ test('合成耐久台本は4人分の120分の予定を既存の署名・ACK経�
   for (let elapsed = 0; elapsed < 7200; elapsed += 5) await advance(5000);
   const result = client.diagnostics();
   assert.equal(result.phase, 'capturing');
-  assert.equal(result.observed, 104 + 476 * 4 * 2);
+  // Each row produces an initial, idle-final and removal revision. The last
+  // round is still displayed, and the first round removes two short-fixture rows.
+  assert.equal(result.observed, 104 + 476 * 4 * 3 - 4 + 2);
   assert.equal(result.acks, result.observed);
   assert.equal(receipts.size, result.acks);
   assert.equal(result.missing, 0);

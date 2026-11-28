@@ -203,7 +203,8 @@ def main():
             expect(support.get_by_text("AI Mock", exact=False).first).to_be_visible()
 
             expect(guest.locator("#timeline article").first).to_be_visible(timeout=95_000)
-            assert diagnostics(ext)["rotations"] > 0
+            ext.wait_for_function("async () => (await chrome.runtime.sendMessage({command:'status'})).rotations > 0",
+                                  timeout=45_000, polling=500)
             report(ext, started, participants, "short-fixture", http=http_metrics())
 
             guest.context.set_offline(True)
@@ -220,7 +221,7 @@ def main():
                         assert diagnostics(ext)["phase"] == "capturing"
                     sample = report(ext, started, participants, f"{minutes}min", http=http_metrics())
                     assert sample["rotations"] > 0 and sample["leaseRenewals"] > 0
-                expected += 476 * participants * 2
+                expected += 476 * participants * 3 - participants + 2
                 expect(ext.locator("#metrics")).to_contain_text(f"永続ACK {expected}", timeout=15_000)
                 assert diagnostics(ext)["observed"] == expected
                 expect(guest.get_by_text(f"合成耐久 7185-{participants}", exact=False).first).to_be_visible(timeout=25_000)
@@ -229,9 +230,7 @@ def main():
                 expect(ext.locator("#status")).to_contain_text("合成シナリオ完了")
 
             open_controls(guest)
-            revoke = guest.get_by_role("button", name=re.compile("同意を撤回"))
-            revoke.click()
-            button(guest, "確認して実行").click()
+            confirm_versioned(guest, "同意を撤回する", "consent")
             expect(ext.locator("#status")).to_contain_text("停止中", timeout=18_000)
             open_controls(guest)
             expect(guest.get_by_text("本人の同意　同意が必要")).to_be_visible()
