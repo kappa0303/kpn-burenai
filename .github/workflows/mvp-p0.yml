@@ -28,27 +28,8 @@ jobs:
             printf 'core=true\nemulator=true\nbrowser=true\nextension=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          files=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
-          core=false
-          emulator=false
-          browser=false
-          extension=false
-          while IFS= read -r file; do
-            [[ -n "$file" ]] || continue
-            case "$file" in
-              package.json|package-lock.json|apps/*|packages/*|scripts/*|tests/*|firebase.json|firestore.rules|.github/workflows/mvp-p0.yml) core=true ;;
-            esac
-            case "$file" in
-              package.json|package-lock.json|apps/api/*|packages/contracts/*|scripts/emulator*|scripts/local-emulator*|tests/emulator*|tests/firestore*|firestore.rules|firebase.json) emulator=true ;;
-            esac
-            case "$file" in
-              package.json|package-lock.json|apps/web/*|apps/api/*|packages/*|tests/ui/*) browser=true ;;
-            esac
-            case "$file" in
-              prototypes/w01-p/extension/*|apps/api/*|packages/contracts/*|tests/ui/run-extension.sh|firebase.json|firestore.rules|package.json|package-lock.json|.github/workflows/mvp-p0.yml) extension=true ;;
-            esac
-          done <<< "$files"
-          printf 'core=%s\nemulator=%s\nbrowser=%s\nextension=%s\n' "$core" "$emulator" "$browser" "$extension" >> "$GITHUB_OUTPUT"
+          git diff --name-only --no-renames -z "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths"
+          bash scripts/ci/classify.sh < "$RUNNER_TEMP/changed-paths" >> "$GITHUB_OUTPUT"
   foundation:
     needs: changes
     if: needs.changes.outputs.core == 'true'

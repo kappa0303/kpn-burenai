@@ -54,3 +54,10 @@ runner経過時間をGitHub Actions課金分と同一視しません。実行run
 ## PR作成によるCI条件
 
 PR作成は両pull_request workflowを起動します。MVP foundation側はchanges分類後に該当jobを、W01-P側は分類job後に該当jobを実行します。変更したworkflow自身もテスト対象に含みます。耐久workflowのworkflow_dispatchは起動しません。PR作成で無料枠を消費するため、quotaを確認し、PR CIが可能なタイミングで作成します。
+
+## Phase 5D-E2 ローカル検証
+
+- 基点 fd87d435721f1075028085a4b8a4b66306f947de。分類を安全側に変更し、README.md と docs 配下の Markdown 以外では全通常試験を選択する。従来の上表の細かな選択条件はE2では適用しない。
+- Linuxで bash scripts/ci/test-classify.sh、bash -n、変更した2 workflowの YAML 構文解析、git diff --check を実施し成功。分類にはseed、テストハーネス、workflow、依存、未知の設定、文書のみ、混在を含む。
+- PowerShell実行環境がないため構文解析、Windows起動・停止・安全性の実行確認は未実施。Actions、Emulator、ブラウザー、実Meet、耐久も未実施。具体的なWindows試験は引き継ぎを参照。
+- required checks の確認は GitHub API の HTTP 403 により未確認。CI実行時間と課金額も未測定。

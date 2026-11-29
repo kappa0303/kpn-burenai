@@ -28,6 +28,53 @@ function Test-NodeVersion {
     Write-Info "Node.js $versionText"
 }
 function Get-StatePath([string] $Name) { Join-Path $StateDir "$Name.json" }
+function Test-ProcessTreeOwner([int] $OwnerId, [int] $RootId) {
+    $seen = @{}
+    while ($OwnerId -gt 0 -and -not $seen.ContainsKey($OwnerId)) {
+        if ($OwnerId -eq $RootId) { return $true }
+        $seen[$OwnerId] = $true
+        $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$OwnerId" -ErrorAction SilentlyContinue
+        if (-not $parent) { return $false }
+        $OwnerId = [int] $parent.ParentProcessId
+    }
+    return $false
+}
+function Test-ServiceReady([string] $Name, [int] $ProcessId) {
+    $ports = switch ($Name) {
+        'api' { @(8787) }
+        'web' { @(5173) }
+        'emulators' { @(9099, 8180) }
+    }
+    foreach ($port in $ports) {
+        $listeners = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)
+        if ($listeners.Count -eq 0) { return $false }
+        foreach ($listener in $listeners) {
+            if (-not (Test-ProcessTreeOwner $listener.OwningProcess $ProcessId)) {
+                throw "Port $port is owned by another process."
+            }
+        }
+    }
+    $urls = switch ($Name) {
+        'api' { @('http://127.0.0.1:8787/api/health') }
+        'web' { @('http://127.0.0.1:5173/api/health') }
+        'emulators' { @('http://127.0.0.1:9099/', 'http://127.0.0.1:8180/') }
+    }
+    foreach ($url in $urls) {
+        try { $response = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop }
+        catch {
+            # Emulator roots may return 404 after the HTTP service is ready.
+            if ($Name -ne 'emulators' -or -not $_.Exception.Response) { return $false }
+        }
+    }
+    return $true
+}
+function Test-JavaVersion {
+    $java = Get-Command java.exe -ErrorAction SilentlyContinue
+    if (-not $java) { throw 'Java 21 が必要です。https://adoptium.net/ から導入してください。' }
+    $versionText = (& $java.Source -version 2>&1 | Out-String)
+    if ($versionText -notmatch 'version "21(?:[.+"]|$)') { throw 'Java 21 が必要です。' }
+    Write-Info 'Java 21 を確認しました。'
+}
 function Start-LocalProcess([string] $Name, [string[]] $NpmArguments) {
     Test-NodeVersion
     if (-not (Test-Path $NpmCli)) { throw '先に setup を実行してください。' }
@@ -43,12 +90,28 @@ function Start-LocalProcess([string] $Name, [string[]] $NpmArguments) {
     $outPath = Join-Path $StateDir "$Name.out.log"
     $errPath = Join-Path $StateDir "$Name.err.log"
     $process = Start-Process -FilePath $Node -ArgumentList $arguments -WorkingDirectory $Root -PassThru -WindowStyle Hidden -RedirectStandardOutput $outPath -RedirectStandardError $errPath
-    Start-Sleep -Milliseconds 800
-    if ($process.HasExited) { throw "$Name の起動に失敗しました。.kpn-dev\$Name.err.log を確認してください。" }
-    $processInfo = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.Id)"
-    $state = [ordered]@{ pid = $process.Id; commandLine = $processInfo.CommandLine; startedUtc = [DateTime]::UtcNow.ToString('o') }
-    $state | ConvertTo-Json | Set-Content -Encoding UTF8 $statePath
-    Write-Info "$Name started (PID $($process.Id)). Logs: .kpn-dev\$Name.*.log"
+    try {
+        $processInfo = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.Id)"
+        if (-not $processInfo -or -not $processInfo.CommandLine -or -not $processInfo.CreationDate) {
+            throw '起動プロセスの識別情報を取得できません。'
+        }
+        $state = [ordered]@{ pid = $process.Id; commandLine = $processInfo.CommandLine; startedUtc = $processInfo.CreationDate.ToUniversalTime().ToString('o') }
+        $state | ConvertTo-Json | Set-Content -Encoding UTF8 $statePath
+        $deadline = (Get-Date).AddSeconds(60)
+        do {
+            $process.Refresh()
+            if ($process.HasExited) { throw "$Name exited before it was ready." }
+            if (Test-ServiceReady $Name $process.Id) {
+                Write-Info "$Name ready (PID $($process.Id)). Logs: .kpn-dev\$Name.*.log"
+                return
+            }
+            Start-Sleep -Milliseconds 500
+        } while ((Get-Date) -lt $deadline)
+        throw "$Name readiness timed out."
+    } catch {
+        if (Test-Path $statePath) { Stop-LocalProcess $Name }
+        throw
+    }
 }
 function Stop-LocalProcess([string] $Name) {
     $statePath = Get-StatePath $Name
@@ -58,7 +121,11 @@ function Stop-LocalProcess([string] $Name) {
     if ($process) {
         $sameCommand = [string]::Equals([string] $process.CommandLine, [string] $state.commandLine, [StringComparison]::Ordinal)
         $belongsToProject = ([string] $process.CommandLine).IndexOf($Root, [StringComparison]::OrdinalIgnoreCase) -ge 0
-        if (-not $sameCommand -or -not $belongsToProject) { throw "PID $($state.pid) のプロセスが起動時と一致しません。誤停止を避けるため停止しません。.kpn-dev\$Name.json を確認してください。" }
+        $sameStart = $false
+        if ($state.startedUtc -and $process.CreationDate) {
+            $sameStart = $process.CreationDate.ToUniversalTime().ToString('o') -eq $state.startedUtc
+        }
+        if (-not $sameCommand -or -not $belongsToProject -or -not $sameStart) { throw "PID $($state.pid) のプロセスが起動時と一致しません。誤停止を避けるため停止しません。.kpn-dev\$Name.json を確認してください。" }
         & taskkill.exe /PID $state.pid /T /F | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "taskkill failed ($LASTEXITCODE)" }
     }
@@ -71,7 +138,7 @@ try {
             Test-NodeVersion
             if (-not $NpmCli -or -not (Test-Path $NpmCli)) { throw 'npm.cmd が見つかりません。Node.js のインストールを修復してください。' }
             $java = Get-Command java.exe -ErrorAction SilentlyContinue
-            if ($java) { Write-Info "Java: $((& $java.Source -version 2>&1 | Select-Object -First 1))" }
+            if ($java) { Test-JavaVersion }
             else { Write-Info 'Java 21 は Emulator の実行時に必要です。' }
             foreach ($name in @('GOOGLE_APPLICATION_CREDENTIALS', 'FIREBASE_CONFIG', 'GCLOUD_PROJECT')) {
                 if (Test-Path "Env:$name") { Write-Warning "$name is set. Local safety checks may reject startup; its value was not displayed." }
@@ -87,8 +154,7 @@ try {
         }
         'stop' { Stop-LocalProcess 'web'; Stop-LocalProcess 'api' }
         'emulators-start' {
-            $java = Get-Command java.exe -ErrorAction SilentlyContinue
-            if (-not $java) { throw 'Java 21 が必要です。https://adoptium.net/ から導入してください。' }
+            Test-JavaVersion
             Start-LocalProcess 'emulators' @('run', 'emulators')
             Write-Info 'Auth Emulator: 127.0.0.1:9099  Firestore Emulator: 127.0.0.1:8180'
         }

@@ -4,7 +4,13 @@ Node.js 22.13 以上、PowerShell 7 推奨、Chrome が必要です。Java 21 �
 
 ## 1. 準備
 
-PowerShellでリポジトリのルートへ移動し、既存変更を確認して作業ブランチを更新します。
+Git for Windows を公式サイト https://git-scm.com/install/windows から導入し、PowerShellを開き直します。Node.js 22.13以上と、Emulator用に Java 21 を導入します。初回は作業用フォルダーで次を実行します。
+
+    git --version
+    git clone https://github.com/kappa0303/kpn-burenai.git
+    cd kpn-burenai
+
+GitHubの認証を求められた場合は、利用中の正式なGit認証手順に従ってください。既にclone済みの場合はリポジトリのルートへ移動します。既存変更を確認して作業ブランチを更新します。
 
     git status --short
     git switch feature/mvp-p5d-e-dev-workflow
@@ -32,7 +38,7 @@ Node.jsは公式サイト、JavaはEclipse Temurin 21から導入します。既
 
     .\scripts\windows\dev.ps1 stop
 
-起動に失敗したら .kpn-dev\api.err.log / web.err.log を確認します。ポートが使用中でも別プロセスは自動停止しません。所有者を確認してから閉じてください。
+起動に失敗したら .kpn-dev\api.err.log / web.err.log を確認します。起動は準備確認に最大60秒待ちます。ポートが使用中でも別プロセスは自動停止しません。所有者を確認してから閉じてください。
 
 ## 4. テストとEmulator
 
