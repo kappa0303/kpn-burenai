@@ -13,8 +13,9 @@ Git for Windows を公式サイト https://git-scm.com/install/windows から導
 GitHubの認証を求められた場合は、利用中の正式なGit認証手順に従ってください。既にclone済みの場合はリポジトリのルートへ移動します。既存変更を確認して作業ブランチを更新します。
 
     git status --short
-    git switch feature/mvp-p5d-e-dev-workflow
-    git pull
+    git fetch origin
+    git switch fix/p07-ci-windows-safety
+    git pull --ff-only
 
 Node.jsは公式サイト、JavaはEclipse Temurin 21から導入します。既存のローカル変更がある場合は保存してから続けてください。
 
@@ -39,6 +40,18 @@ Node.jsは公式サイト、JavaはEclipse Temurin 21から導入します。既
     .\scripts\windows\dev.ps1 stop
 
 起動に失敗したら .kpn-dev\api.err.log / web.err.log を確認します。起動は準備確認に最大60秒待ちます。ポートが使用中でも別プロセスは自動停止しません。所有者を確認してから閉じてください。
+
+### P07 の起動失敗と停止の確認
+
+合成データだけを使う Windows PC で、次の順に確認します。
+
+1. `pwsh -NoProfile -File scripts/windows/test-start-rollback.ps1` を実行します。CIM 取得の例外と、一時ファイル作成後の状態公開失敗を模擬し、起動時に受け取ったプロセスで後始末が呼ばれること、一時ファイルが消えること、先に存在した状態パスが保護されることを確認します。
+2. `start`、`health`、`stop` を実行し、5173・8787 のリスナーと今回起動した npm・Node の子が終了することを確認します。続けてもう一度 `start`、`stop` を実行します。
+3. 別の PowerShell で `$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 5173); $listener.Start()` を実行し、そのセッションを開いたままにします。元のセッションで `start` を実行します。web の起動が失敗し、今回起動した API・web のプロセスが片付くこと、5173 の所有者が引き続き別のセッションの PID であること、8787 に今回のリスナーが残らないことを `Get-NetTCPConnection -State Listen` で確認します。別セッションで `$listener.Stop()` を実行し、`start`、`health`、`stop` が成功することを確認します。
+4. `start` 後、`.kpn-dev\web.json` を別パスにバックアップし、元の `startedUtc` を変更して `stop` を実行します。web は停止を拒否し、API の停止は試行されます。元の JSON を復元して `stop` し、web が終了することを確認します。PID 再利用そのものは人工的に強制する必要はありません。
+5. Java 21 で `emulators-start`、`emulators-stop` を実行し、9099・8180 と今回起動した子が終了することを確認してから、`emulator-test` を実行します。ログやプロセス情報から記録するのは結果、対象名、必要最小限の件数です。
+
+状態は一時ファイルへの書き込み後に公開します。起動時の後始末は保持したプロセスハンドルを使い、子は親子関係と作成時刻を照合してから個別に停止します。親が先に終了した場合や CIM で子を確認できない場合、未確認のプロセスが残ることがあります。警告時はポート所有者とローカルログを照合してください。状態ファイルが壊れていたり PID が一致しなかったりする場合は、残存プロセスの確認後に状態ファイルを退避してください。
 
 ## 4. テストとEmulator
 
