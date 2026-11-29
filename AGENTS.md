@@ -2,6 +2,7 @@
 2026-11-27 / v0.1
 
 ## 開発ルール
+- 公開準備時は [SECURITY.md](SECURITY.md)、[データ取扱方針](docs/development/data-handling.md)、[公開前確認](docs/testing/p03-publication-review.md) を参照し、未確認を合格と扱わない。ライセンス決定や公開許可を推定しない。
 - 最初に docs/requirements/initial-spec.md を読む。要件番号を作業・テストに対応付ける。参考資料・提案・確定仕様を区別し、矛盾を勝手に解消しない。
 - GitHubを情報の正本とする。作業単位はIssueまたは明示された指示。実装は原則作業ブランチ、PR、レビュー、自動テストの順。無関係な変更を避ける。技術選定・重要な変更は docs/decisions/ に根拠、代替案、リスク、未検証事項を記録する。
 - 調査は docs/research/、検証計画・結果は docs/testing/、引き継ぎは docs/handover/。作業後に変更ファイル、コミット/PR、実行したテストと結果、未実施項目、次の作業を残す。

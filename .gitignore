@@ -4,4 +4,5 @@ dist/
 .firebase/
 .firebaserc
 .env*
+!.env.example
 .kpn-dev/
