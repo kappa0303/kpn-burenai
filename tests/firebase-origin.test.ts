@@ -39,3 +39,32 @@ test('cloud caption endpoint admits only the configured extension origin', async
     assert.equal((await preflight('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')).status, 403);
   } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });
+
+test('cloud maintenance rejects untrusted calls and does not expose its secret', async () => {
+  const secret = 'A'.repeat(43);
+  const server = coreServer(memoryStore(), { webOrigin: 'https://kpn-burenai.web.app', secureCookies: true,
+    maintenanceToken: secret, autoMaintenance: false, log: () => undefined }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/internal/maintenance`;
+    const post = (value?: string) => fetch(url, { method: 'POST', headers: value ? { Authorization: `Bearer ${value}` } : {} });
+    assert.equal((await post()).status, 403);
+    assert.equal((await post('B'.repeat(43))).status, 403);
+    const success = await post(secret);
+    assert.equal(success.status, 200);
+    assert.doesNotMatch(await success.text(), new RegExp(secret));
+  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
+
+test('maintenance reports failure when storage is unavailable', async () => {
+  const base = memoryStore();
+  const server = coreServer({ ...base, async listLedgers() { throw new Error('storage-down'); } }, {
+    webOrigin: 'https://kpn-burenai.web.app', secureCookies: true, maintenanceToken: 'A'.repeat(43),
+    autoMaintenance: false, log: () => undefined }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/internal/maintenance`;
+    const response = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${'A'.repeat(43)}` } });
+    assert.equal(response.status, 503);
+  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});

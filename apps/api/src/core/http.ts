@@ -14,7 +14,7 @@ import { lifecycleService } from './lifecycle';
 import { minutesService } from './minutes';
 import type { Ledger, Room, RequestIdentity } from './models';
 import { roomService, schema, roomKeys, ledgerKey, roomKey, notify, stopCapture, invalidateConsent } from './rooms';
-import { emulatorAccount, Refused, reject } from './security';
+import { emulatorAccount, equal, Refused, reject } from './security';
 import type { VerifyAccount } from './security';
 import type { MeetingPrivateProvider, MeetingSharedProvider } from '@kpn/contracts';
 import type { Store } from './store';
@@ -75,12 +75,12 @@ function send(response: ServerResponse, status: number, data: object) {
 
 export function coreServer(store: Store, {
   clock = Date.now, account = emulatorAccount, log = safeLog, autoMaintenance = true, privateSaveMs = 300_000,
-  syntheticExtension = false, isolatedRecovery = false, providers, webOrigin = localOrigin, secureCookies = false, captureExtensionId
+  syntheticExtension = false, isolatedRecovery = false, providers, webOrigin = localOrigin, secureCookies = false, captureExtensionId, maintenanceToken
 }: {
   clock?: Clock; account?: VerifyAccount; log?: SafeLogger; autoMaintenance?: boolean; privateSaveMs?: number;
   syntheticExtension?: boolean; isolatedRecovery?: boolean;
   providers?: { private: MeetingPrivateProvider; shared: MeetingSharedProvider };
-  webOrigin?: string; secureCookies?: boolean; captureExtensionId?: string;
+  webOrigin?: string; secureCookies?: boolean; captureExtensionId?: string; maintenanceToken?: string;
 } = {}) {
   const origin = webOrigin;
   if (origin !== localOrigin && (!secureCookies || origin !== 'https://kpn-burenai.web.app')) {
@@ -89,6 +89,9 @@ export function coreServer(store: Store, {
   if (syntheticExtension && origin !== localOrigin) throw new Error('invalid-extension-configuration');
   if (captureExtensionId && (origin === localOrigin || !/^[a-p]{32}$/.test(captureExtensionId))) {
     throw new Error('invalid-extension-configuration');
+  }
+  if (maintenanceToken && (origin === localOrigin || !/^[A-Za-z0-9_-]{43,128}$/.test(maintenanceToken))) {
+    throw new Error('invalid-maintenance-configuration');
   }
   const cookieSecurity = secureCookies ? '; Secure' : '';
   const cookie = origin === localOrigin ? localCookie : '__session';
@@ -118,10 +121,11 @@ export function coreServer(store: Store, {
   let ledgerIndexing = Boolean(store.listLegacySessions);
   let workerCursor: string | undefined;
   const tick = async () => {
-    if (ticking || !store.listLedgers) return;
+    if (ticking || !store.listLedgers) return false;
     ticking = true;
+    let failed = false;
     try {
-      if (await isolated()) return;
+      if (await isolated()) return false;
       if (clock() >= nextCredentialSweep) {
         nextCredentialSweep = clock() + 60_000;
         try {
@@ -132,7 +136,7 @@ export function coreServer(store: Store, {
             credentialCursor = migration.cursor;
             legacySessionsPending = Boolean(credentialCursor);
           }
-        } catch { log('unexpected-error'); }
+        } catch { failed = true; log('unexpected-error'); }
       }
       const page = await store.listLedgers(workerCursor);
       workerCursor = page.cursor;
@@ -176,16 +180,24 @@ export function coreServer(store: Store, {
           if (action === 'minutes') await minutes.process(roomId);
           if (action === 'periodic') await sharedAi.runPeriodic(roomId);
         } catch (error) {
+          failed = true;
           if (!(error instanceof Refused)) log('unexpected-error');
         }
       }
       if (!workerCursor) ledgerIndexing = false;
-    } catch { log('unexpected-error'); }
+      return !failed;
+    } catch { log('unexpected-error'); return false; }
     finally { ticking = false; }
   };
   const attempts = new Map<string, { until: number; count: number }>();
 
   async function route(request: IncomingMessage, response: ServerResponse): Promise<object> {
+    if (request.url === '/internal/maintenance' && request.method === 'POST' && maintenanceToken) {
+      const supplied = /^Bearer ([A-Za-z0-9_-]{43,128})$/.exec(request.headers.authorization ?? '')?.[1];
+      if (!supplied || !equal(supplied, maintenanceToken)) reject(403, 'forbidden');
+      if (!await tick()) reject(503, 'unavailable');
+      return { status: 'processed' };
+    }
     if (await isolated()) reject(503, 'unavailable');
     const target = request.url ?? '';
     if (!target.startsWith('/') || target.startsWith('//') || target.includes('\\')) reject(404, 'not-found');

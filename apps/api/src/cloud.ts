@@ -7,7 +7,7 @@ import type { Principal } from './core/security';
 
 type CloudConfig = {
   accessToken: () => Promise<string>; firebaseWebKey: string; geminiKey: string;
-  roles: ReadonlyMap<string, Principal['role']>; captureExtensionId: string;
+  roles: ReadonlyMap<string, Principal['role']>; captureExtensionId: string; maintenanceToken: string;
   aiBudgetMicros: number; maxInputTokens: number; maxOutputTokens: number;
   inputMicrosPerToken: number; outputMicrosPerToken: number; maximumMicros: number;
   transport?: typeof fetch; clock?: () => number;
@@ -16,6 +16,8 @@ type CloudConfig = {
 // Composition only. Deployment must provide authenticated, durable retention
 // and reconcile non-AI cloud costs before this can be used with real data.
 export function cloudServer(config: CloudConfig) {
+  if (!/^[A-Za-z0-9_-]{43,128}$/.test(config.maintenanceToken) ||
+      !/^[a-p]{32}$/.test(config.captureExtensionId)) throw new Error('invalid-cloud-configuration');
   if (!Number.isSafeInteger(config.aiBudgetMicros) || config.aiBudgetMicros <= 0 ||
       config.aiBudgetMicros > 300_000_000 || !Number.isSafeInteger(config.maximumMicros) ||
       config.maximumMicros <= 0 || config.maximumMicros > 250_000) throw new Error('invalid-cloud-budget');
@@ -28,5 +30,5 @@ export function cloudServer(config: CloudConfig) {
     inputMicrosPerToken: config.inputMicrosPerToken, outputMicrosPerToken: config.outputMicrosPerToken,
     maximumMicros: config.maximumMicros, transport: config.transport });
   return coreServer(store, { clock, account, providers, webOrigin: 'https://kpn-burenai.web.app',
-    secureCookies: true, captureExtensionId: config.captureExtensionId });
+    secureCookies: true, captureExtensionId: config.captureExtensionId, maintenanceToken: config.maintenanceToken });
 }
