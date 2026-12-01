@@ -28,7 +28,7 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
     assert manifest["action"]["default_popup"] == "popup.html"
     assert manifest["background"] == {"service_worker": "background.js", "type": "module"}
     assert manifest["permissions"] == ["activeTab", "scripting"]
-    assert manifest["host_permissions"] == ["http://127.0.0.1/*"]
+    assert manifest["host_permissions"] == ["http://127.0.0.1/*", "https://kpn-burenai.web.app/*"]
     assert "externally_connectable" not in manifest and "web_accessible_resources" not in manifest
 PYVERIFY
 mv -- "$stage/extension.zip" "$output"

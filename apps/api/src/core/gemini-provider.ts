@@ -33,9 +33,10 @@ export function geminiProviders(config: Config): { shared: MeetingSharedProvider
   }
   const transport = config.transport ?? fetch;
   const clock = config.clock ?? Date.now;
-  async function generate(raw: MeetingPrivateRequest | MeetingSharedRequest, signal: AbortSignal): Promise<unknown> {
+  async function generate(raw: MeetingPrivateRequest | MeetingSharedRequest, signal: AbortSignal,
+    revalidate?: () => Promise<void>): Promise<unknown> {
     const parsed = raw.scope === 'private' ? meetingPrivateRequest.safeParse(raw) : meetingSharedRequest.safeParse(raw);
-    if (!parsed.success || signal.aborted || clock() >= raw.deadline) return { status: 'refused', usage: null };
+    if (!revalidate || !parsed.success || signal.aborted || clock() >= raw.deadline) return { status: 'refused', usage: null };
     // A byte ceiling is not a token count. Until token counting is available,
     // the configured reservation must conservatively cover the provider's limit.
     if (Buffer.byteLength(JSON.stringify(parsed.data)) > parsed.data.limits.inputBytes) return { status: 'refused', usage: null };
@@ -47,6 +48,8 @@ export function geminiProviders(config: Config): { shared: MeetingSharedProvider
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${config.model}`;
       const content = { systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts: [{ text: JSON.stringify(parsed.data) }] }] };
+      await revalidate();
+      if (signal.aborted || clock() >= raw.deadline) return result;
       const count = await transport(`${endpoint}:countTokens`, { method: 'POST', redirect: 'error', signal,
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.apiKey },
         body: JSON.stringify({ generateContentRequest: { model: `models/${config.model}`, ...content } }) });
@@ -55,6 +58,8 @@ export function geminiProviders(config: Config): { shared: MeetingSharedProvider
       if (Buffer.byteLength(countText) > 10000) return result;
       const tokens = (JSON.parse(countText) as { totalTokens?: unknown }).totalTokens;
       if (!safeInteger(tokens) || tokens > config.maxInputTokens || signal.aborted || clock() >= raw.deadline) return result;
+      await revalidate();
+      if (signal.aborted || clock() >= raw.deadline) return result;
       const response = await transport(`${endpoint}:generateContent`, {
         method: 'POST', redirect: 'error', signal,
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.apiKey },

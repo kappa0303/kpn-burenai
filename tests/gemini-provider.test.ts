@@ -20,7 +20,7 @@ function setup(transport: typeof fetch, allowed = true) {
 test('real provider refuses to dispatch when budget reservation is denied', async () => {
   let calls = 0;
   const { provider, entries } = setup(async () => { calls++; throw new Error(); }, false);
-  assert.equal((await provider.generatePrivate(request, new AbortController().signal) as { status: string }).status, 'refused');
+  assert.equal((await provider.generatePrivate(request, new AbortController().signal, async () => {}) as { status: string }).status, 'refused');
   assert.equal(calls, 0); assert.equal(entries.length, 1);
 });
 test('real provider isolates private input and settles metered cost', async () => {
@@ -32,19 +32,19 @@ test('real provider isolates private input and settles metered cost', async () =
       candidates: [{ content: { parts: [{ text: JSON.stringify({ status: 'ok', scope: 'private', requestId: 'request',
         certainty: 'insufficient', topic: null, items: [] }) }] } }] }));
   });
-  const result = await provider.generatePrivate(request, new AbortController().signal) as { status: string; usage: number };
+  const result = await provider.generatePrivate(request, new AbortController().signal, async () => {}) as { status: string; usage: number };
   assert.equal(result.status, 'ok'); assert.equal(result.usage, 20);
   assert.match(body, /状況は/); assert.deepEqual(entries[1], ['settle', 'reservation', { kind: 'known', micros: 20 }]);
 });
 test('unknown costs are not released on transport error, malformed usage or aborted request', async () => {
   for (const transport of [async () => { throw new Error('do not log'); }, async () => new Response('{}')]) {
     const { provider, entries } = setup(transport);
-    assert.equal((await provider.generatePrivate(request, new AbortController().signal) as { status: string }).status, 'refused');
+    assert.equal((await provider.generatePrivate(request, new AbortController().signal, async () => {}) as { status: string }).status, 'refused');
     assert.deepEqual(entries[1], ['settle', 'reservation', { kind: 'unknown' }]);
   }
   const { provider, entries } = setup(async () => { throw new Error(); });
   const controller = new AbortController(); controller.abort();
-  await provider.generatePrivate(request, controller.signal); assert.equal(entries.length, 0);
+  await provider.generatePrivate(request, controller.signal, async () => {}); assert.equal(entries.length, 0);
 });
 test('input over token ceiling never reaches generation', async () => {
   const urls: string[] = [];
@@ -52,8 +52,20 @@ test('input over token ceiling never reaches generation', async () => {
     urls.push(String(url));
     return new Response(JSON.stringify({ totalTokens: 1001 }));
   });
-  const result = await provider.generatePrivate(request, new AbortController().signal) as { status: string };
+  const result = await provider.generatePrivate(request, new AbortController().signal, async () => {}) as { status: string };
   assert.equal(result.status, 'refused');
+  assert.equal(urls.length, 1); assert.match(urls[0]!, /:countTokens$/);
+  assert.deepEqual(entries[1], ['settle', 'reservation', { kind: 'unknown' }]);
+});
+
+test('revocation between token count and generation prevents the second dispatch', async () => {
+  const urls: string[] = [];
+  const { provider, entries } = setup(async (url) => { urls.push(String(url)); return Response.json({ totalTokens: 10 }); });
+  let checks = 0;
+  const answer = await provider.generatePrivate(request, new AbortController().signal, async () => {
+    if (++checks === 2) throw new Error('consent-withdrawn');
+  }) as { status: string };
+  assert.equal(answer.status, 'refused');
   assert.equal(urls.length, 1); assert.match(urls[0]!, /:countTokens$/);
   assert.deepEqual(entries[1], ['settle', 'reservation', { kind: 'unknown' }]);
 });

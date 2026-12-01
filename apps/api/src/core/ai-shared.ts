@@ -354,7 +354,13 @@ export function sharedMeetingAi(store: Store, clock: Clock, provider: MeetingSha
       throw error;
     }
     const invokedAt = clock();
-    const outcome = await runMock(input, lines, signal => provider.generateShared(input, signal));
+    const revalidate = async () => {
+      await store.transact(keys, async (records, reads) => {
+        await verify(records, reads, clock());
+        return { value: null };
+      });
+    };
+    const outcome = await runMock(input, lines, signal => provider.generateShared(input, signal, revalidate));
     const receiptError = await store.transact(keys, async (records, reads) => {
       await verify(records, reads, clock());
       return { value: null };

@@ -62,7 +62,14 @@ export function privateMeetingAi(store: Store, clock: Clock, provider: MeetingPr
         throw error;
       }
       const invokedAt = clock();
-      const outcome = await runMock(input, lines, signal => provider.generatePrivate(input, signal));
+      const revalidate = async () => {
+        await store.transact(keys, records => {
+          const now = clock();
+          checkVersion(eligible(records, roomId, actor, now, true), input, now);
+          return { value: null };
+        });
+      };
+      const outcome = await runMock(input, lines, signal => provider.generatePrivate(input, signal, revalidate));
       await settleAi(store, input.reservationId, outcome.usage, invokedAt);
       return store.transact(keys, records => {
         checkVersion(eligible(records, roomId, actor, clock(), true), input, clock());

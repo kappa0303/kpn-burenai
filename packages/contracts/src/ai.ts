@@ -96,10 +96,10 @@ export type MeetingPrivateRequest = z.infer<typeof meetingPrivateRequest>;
 export type MeetingAiResult = z.infer<typeof meetingAiResult>;
 export type MeetingCandidate = z.infer<typeof meetingCandidate>;
 export interface MeetingSharedProvider {
-  generateShared(input: MeetingSharedRequest, signal: AbortSignal): Promise<unknown>;
+  generateShared(input: MeetingSharedRequest, signal: AbortSignal, revalidate?: () => Promise<void>): Promise<unknown>;
 }
 export interface MeetingPrivateProvider {
-  generatePrivate(input: MeetingPrivateRequest, signal: AbortSignal): Promise<unknown>;
+  generatePrivate(input: MeetingPrivateRequest, signal: AbortSignal, revalidate?: () => Promise<void>): Promise<unknown>;
 }
 
 export const privateQuestionInput = z.strictObject({ requestId: id, question: text(4096) });
