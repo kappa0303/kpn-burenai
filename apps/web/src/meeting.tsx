@@ -50,6 +50,10 @@ function AnswerView({ answer, adapter, scope }: { answer: Answer; adapter: Meeti
   </div>;
 }
 
+const demoQuestions = ['会場費の見積もりが出た後、何を決めますか？', '会場の空き状況はいつ確認しますか？', '参加費の未解決事項は何ですか？'];
+const demoAgenda = ['広報の担当を決める', '募集人数を確認する', '当日の運営を考える'];
+const demoConclusions = ['白ホール案で進める', '見積もりを確認してから決める', '次回まで保留する'];
+
 function Agenda({ items, update, disabled, adapter, readOnly = false }: { items: readonly AgendaItem[]; update: (item: AgendaItem) => void; disabled: boolean; adapter: MeetingAi; readOnly?: boolean }) {
   const [newTitle, setNewTitle] = useState('');
   return <section className="section" id="agenda">
@@ -62,8 +66,8 @@ function Agenda({ items, update, disabled, adapter, readOnly = false }: { items:
       update({ id: crypto.randomUUID(), title: newTitle.trim(), state: '未着手', confirmed: false });
       setNewTitle('');
     }}>
-      <label>新しい議題<input maxLength={100} value={newTitle} readOnly={readOnly} onChange={event => setNewTitle(event.target.value)} /></label>
-      <button disabled={readOnly || disabled || !newTitle.trim()}>議題を追加</button>
+      {readOnly ? <label>合成議題の候補<select value={newTitle} onChange={event => setNewTitle(event.target.value)}><option value="">選択してください</option>{demoAgenda.map(value => <option key={value}>{value}</option>)}</select></label> : <label>新しい議題<input maxLength={100} value={newTitle} onChange={event => setNewTitle(event.target.value)} /></label>}
+      <button disabled={disabled || !newTitle.trim()}>議題を追加</button>
     </form>
   </section>;
 }
@@ -87,7 +91,7 @@ function AgendaEditor({ item, update, disabled, adapter, readOnly = false }: { i
       <label>確認した状態<select value={state} onChange={event => setState(event.target.value as AgendaItem['state'])}>
         {agendaStates.map(value => <option key={value}>{value}</option>)}
       </select></label>
-      {state === "結論確定" && <label>確認した結論<input required value={conclusion} readOnly={readOnly} maxLength={240} onChange={event => setConclusion(event.target.value)} /></label>}
+      {state === "結論確定" && (readOnly ? <label>合成の結論<select required value={conclusion} onChange={event => setConclusion(event.target.value)}><option value="">選択してください</option>{demoConclusions.map(value => <option key={value}>{value}</option>)}</select></label> : <label>確認した結論<input required value={conclusion} maxLength={240} onChange={event => setConclusion(event.target.value)} /></label>)}
       <button disabled={disabled}>議題を確認・更新</button>
       {item.state !== '未着手' && item.state !== '議論中' && <button type="button" disabled={disabled}
         onClick={() => { setState('議論中'); update({ ...item, state: '議論中', confirmed: true }); }}>この議題に戻る</button>}
@@ -220,7 +224,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
   const [privateInput, setPrivateInput] = useState(demoMode ? '会場費の見積もりが出た後、何を決めますか？' : '');
   const [privateEntries, setPrivateEntries] = useState<PrivateEntry[]>([]);
   const [privateState, setPrivateState] = useState<AiState>();
-  const [sharedInput, setSharedInput] = useState(demoMode ? '白ホールの空き状況を金曜日までに確認する案を共有します。' : '');
+  const [sharedInput, setSharedInput] = useState(demoMode ? demoQuestions[0]! : '');
   const [posts, setPosts] = useState<SharedPost[]>([]);
   const [sharedState, setSharedState] = useState<AiState>();
   const [preview, setPreview] = useState<Preview>();
@@ -463,7 +467,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
       aria-current={tab === name ? 'page' : undefined} onClick={() => select(name, true)}>{name}</button>)}</nav>
     <div className="workspace">
       <div className={tab === '会議' ? 'meeting-pane mobile-active' : 'meeting-pane'} data-panel="会議">
-        {endedAt != null ? <MinutesView adapter={adapter} endedAt={endedAt} canEdit={status.participation === "host"} connected={connected} cursor={summary.cursor} readOnly={demoMode} /> : <>
+        {endedAt != null ? <MinutesView adapter={adapter} endedAt={endedAt} canEdit={!demoMode && status.participation === "host"} connected={connected} cursor={summary.cursor} readOnly={demoMode} /> : <>
           <section className="section overview">
             <p className="eyebrow">現在の話題 <small>Mock</small></p>
             <h2 tabIndex={-1}>{topic?.title ?? '話題を準備中'}</h2>
@@ -579,8 +583,8 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
           </div>}
           {endedAt == null && <form className="flow" onSubmit={event => { event.preventDefault(); askPrivate(); }}>
             <label>{privateEntries.length ? '本人だけの追加質問' : '本人だけの質問'}
-              <textarea autoComplete="off" maxLength={2000} readOnly={demoMode} value={privateInput}
-                disabled={!enabled || aiStopped || working(privateState)} onChange={event => setPrivateInput(event.target.value)} /></label>
+              {demoMode ? <select value={privateInput} disabled={!enabled || aiStopped || working(privateState)} onChange={event => setPrivateInput(event.target.value)}><option value="">合成質問を選択</option>{demoQuestions.map(value => <option key={value}>{value}</option>)}</select> : <textarea autoComplete="off" maxLength={2000} value={privateInput}
+                disabled={!enabled || aiStopped || working(privateState)} onChange={event => setPrivateInput(event.target.value)} />}</label>
             <button className="primary" disabled={!enabled || aiStopped || working(privateState) || !privateInput.trim()}>個人の質問を送る</button>
           </form>}
         </section>
@@ -594,8 +598,8 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
           </article>)}
           <p role="status">{sharedState && aiLabel[sharedState]}</p>
           <form className="flow" onSubmit={event => { event.preventDefault(); setPreview({ kind: 'question', text: sharedInput.trim() }); }}>
-            <label>全員に公開する質問<textarea autoComplete="off" maxLength={2000} readOnly={demoMode} value={sharedInput}
-              disabled={!enabled || working(sharedState)} onChange={event => setSharedInput(event.target.value)} /></label>
+            <label>全員に公開する質問{demoMode ? <select value={sharedInput} disabled={!enabled || working(sharedState)} onChange={event => setSharedInput(event.target.value)}><option value="">合成質問を選択</option>{demoQuestions.map(value => <option key={value}>{value}</option>)}</select> : <textarea autoComplete="off" maxLength={2000} value={sharedInput}
+              disabled={!enabled || working(sharedState)} onChange={event => setSharedInput(event.target.value)} />}</label>
             <button className="primary" disabled={!enabled || aiStopped || working(sharedState) || !sharedInput.trim()}>公開前に確認する</button>
           </form>
           {preview && <Confirmation title="会議の参加者全員に公開しますか？" cancel={() => setPreview(undefined)}
