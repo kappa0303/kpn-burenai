@@ -29,6 +29,8 @@ export function cloudServer(config: CloudConfig) {
     maxInputTokens: config.maxInputTokens, maxOutputTokens: config.maxOutputTokens,
     inputMicrosPerToken: config.inputMicrosPerToken, outputMicrosPerToken: config.outputMicrosPerToken,
     maximumMicros: config.maximumMicros, transport: config.transport });
-  return coreServer(store, { clock, account, providers, webOrigin: 'https://kpn-burenai.web.app',
+  // Cloud Run can pause between requests. A protected external scheduler
+  // invokes maintenance; a one-second in-process poll would add avoidable reads.
+  return coreServer(store, { clock, account, providers, autoMaintenance: false, webOrigin: 'https://kpn-burenai.web.app',
     secureCookies: true, captureExtensionId: config.captureExtensionId, maintenanceToken: config.maintenanceToken });
 }
