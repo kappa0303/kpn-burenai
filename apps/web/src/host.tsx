@@ -54,8 +54,8 @@ function CaptureControls({ room, status, summary }: {
   </section>;
 }
 
-export function RoomControls({ room, status, summary }: {
-  room: ReturnType<typeof useRoom>; status: Exclude<Status, { participation: 'waiting' }>; summary: Summary;
+export function RoomControls({ room, status, summary, readOnly = false }: {
+  room: ReturnType<typeof useRoom>; status: Exclude<Status, { participation: 'waiting' }>; summary: Summary; readOnly?: boolean;
 }) {
   const [explain, setExplain] = useState(false);
   const [confirm, setConfirm] = useState<'end' | 'delete'>();
@@ -143,7 +143,7 @@ export function RoomControls({ room, status, summary }: {
         </select></label>
         <button type="button" disabled={disabled} onClick={() => void room.act('designate', { memberId: designation || null })}>担当者を指定</button>
         <form className="flow" onSubmit={event => { event.preventDefault(); void room.act('settings', { title: title.trim() }); }}>
-          <label>会議名<input value={title} required maxLength={170} onChange={event => setTitle(event.target.value)} /></label>
+          <label>会議名<input value={title} required maxLength={170} readOnly={readOnly} onChange={event => setTitle(event.target.value)} /></label>
           <button disabled={disabled || !title.trim()}>会議名を更新</button>
         </form>
         <div className="actions">
