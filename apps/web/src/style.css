@@ -78,6 +78,9 @@ blockquote footer { color: var(--muted); font-size: .85rem; }
 .controls button, .entrance form + button, .entrance label + button { margin-top: .4rem; }
 .controls summary { padding-top: .45rem; }
 .session-bar { border-top: 1px solid var(--line); padding: .7rem 0 1rem; }
+.demo-banner { position: relative; z-index: 3; padding: .8rem max(1rem, calc((100vw - 82rem) / 2)); background: #fff4dd; border-bottom: 2px solid #c1a270; color: #563e1a; }
+.demo-banner p { margin: .25rem 0; color: #563e1a; }
+.demo-banner summary { min-height: 40px; }
 [id] { scroll-margin-top: 4.3rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (min-width: 900px) {

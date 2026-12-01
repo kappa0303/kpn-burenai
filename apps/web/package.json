@@ -2,6 +2,6 @@
   "name": "@kpn/web",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "vite --host 127.0.0.1 --strictPort", "build": "vite build" },
+  "scripts": { "dev": "vite --host 127.0.0.1 --strictPort", "build": "vite build", "build:demo": "vite build --config vite.demo.config.ts" },
   "dependencies": { "react": "^19.2.0", "react-dom": "^19.2.0", "vite": "^7.3.0" }
 }

@@ -18,6 +18,10 @@ GitHubで仕様・調査・判断・コード・テスト結果を管理する�
 
 会議、認可、合成字幕受信のローカル開発手順は [Phase 1 開発ガイド](docs/development/mvp-p1.md) を参照してください。
 
+## ブラウザデモ
+
+既存のReact画面を使う静的デモは `npm ci --ignore-scripts && npm run build:demo` で生成できます。成果物を `apps/web/dist-demo/` から静的配信すると、固定合成データとMock AIで画面を操作できます。Firebase Hostingの設定と制約は [P12デモ手順](docs/handover/p12-browser-demo.md) を参照してください。デモはこのブラウザ内だけで動作し、統合試験やセキュリティ検証の代替ではありません。公開は未実施です。
+
 ## MVP Phase 0 の開発環境
 
 Node.js 22.13 以上を使用します。ローカル開発、Emulator、テスト、安全境界は [開発ガイド](docs/development/mvp-p0.md) を参照してください。Windows開発者向けPowerShell手順は [Windows開発ガイド](docs/development/windows.md) にあります。字幕試作は [PR #3 の固定版](https://github.com/kappa0303/kpn-burenai/tree/5ac1b6db70fabf32420f2e805f1284854887efd0/prototypes/w01-p) で管理しています。

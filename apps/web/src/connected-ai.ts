@@ -2,7 +2,7 @@ import { meetingEvidence } from '@kpn/contracts';
 import type { MeetingAgendaInput, MeetingAnswer, MeetingCandidate, MeetingEvidence } from '@kpn/contracts';
 import { agendaStates } from './ai';
 import type { AiState, Answer, Coverage, MeetingAi, Request, SharedPost } from './ai';
-import { ApiError, api, roomPath } from './room';
+import { api, roomPath } from './room';
 
 const statuses = ['pending', 'discussing', 'discussed', 'confirmed'] as const;
 type Agenda = Required<Pick<MeetingAgendaInput, 'title' | 'status' | 'conclusion' | 'topicIds' | 'refs'>> &
@@ -33,14 +33,6 @@ function answerView(value: MeetingAnswer): Answer {
     evidenceId: refId(first?.refs[0] ?? value.topic?.refs[0]),
     refs: [...(value.topic?.refs ?? []), ...value.items.flatMap(item => item.refs)]
   };
-}
-
-export function aiErrorState(error: unknown): AiState {
-  if (!(error instanceof ApiError)) return 'failed';
-  if (error.status === 410) return 'expired';
-  if (error.code === 'budget') return 'budget';
-  if ([401, 403, 409].includes(error.status)) return 'stopped';
-  return 'failed';
 }
 
 export function connectedAi(roomId: string, csrf: () => string): MeetingAi {
