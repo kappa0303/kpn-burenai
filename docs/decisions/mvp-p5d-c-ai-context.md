@@ -38,3 +38,57 @@ B と C を中心に、D の予算による間隔と E の支援経路を組み�
 - R05 / R06 は既存の個人と共有の境界。R08 は資料の認可・取込を既存の経路に委ねる。R10 / R11 / R12 / R16 は取得世代、同意、参加権限、期限・隔離を既存のゲートで検査する。
 - R13 / R15 は Provider インターフェース、Phase 5D-B の目的別予約・精算・単価版と W07 のコスト比較を維持。モデル候補の `gemini-3.1-flash-lite` と `gemini-3.5-flash-lite` は将来の用途別設定候補。モデルID・地域・料金・データ契約の採択は後工程。
 - W04の合成ケースで構造と根拠の回帰を検査する。W06の同意、送信前・公開時の制御を維持する。W04・W05・W06・W07の未マージ資料は各PRを参照する。 [W04](https://github.com/kappa0303/kpn-burenai/pull/4) [W05](https://github.com/kappa0303/kpn-burenai/pull/7) [W06](https://github.com/kappa0303/kpn-burenai/pull/6) [W07](https://github.com/kappa0303/kpn-burenai/pull/18)
+
+## 実AI接続の再評価（2026-12-01 JST、条件付き提案）
+
+対象は PR #32 の `0cf98544475515eba5a77d043c19965cb1b964f0`。所有者は Developer API 有料を第一候補、Hosting/Auth/Firestore/Cloud Run と必要最小限の Scheduler を基本構成とした。予算変更、実AI、実会議、鍵発行、リソース作成、デプロイは今回行わない。以下は R05/R12/R13/R15/R16 の採用前評価であり、要求の変更や実データ送信を許可しない。W01〜W07は各未マージPRの要約と、AI・費用・保持に関するW06/W07本文を確認したが、全成果物の逐行監査はしていない。W06・W07は未マージの当時の候補であり、Google Cloud版とDeveloper APIの条件を混同しない。
+
+### 判断と安全上の停止条件
+
+Developer API は既存アダプター、運用経験、単一モデル構成の観点から第一候補として合理的。ただし**実会議データを送信可能とは判定しない**。有料利用規約は入力・回答を製品改善に使わない一方、安全・法的目的で一定期間記録し、Googleまたは委託先の拠点のある国に保存し得るとする。期間上限、削除請求の効果、閲覧者、処理地域、監視除外の適格性は当プロジェクト・対象APIについて未確認。R12は共有データの終了後7日削除、R16は外部保持と学習条件の確認を要求するため、サービス内部と事業者内を一括して7日で削除できるとは主張できない。会議終了後に送信したデータの事業者側期限の起点も未確認。参加者同意だけで技術上の削除保証が成立するわけではない。[有料利用規約](https://ai.google.dev/gemini-api/terms) · [W07 AIと保持](https://github.com/kappa0303/kpn-burenai/blob/93e6ab3f2f5c4b44d242289aeb515efee0308d6e/docs/research/W07-ai-and-data.md)
+
+- A: Googleから対象API・モデル・契約で保持期間、削除、監視と適用除外を確認し、7日要件に適合する場合のみ採用。契約上の保証を確認できなければ実データ停止。
+- B: Vertex AIのIAM・地域指定は別候補だが、監視や保持の例外・対象契約・費用が要確認。自動で7日削除を満たすとしない。[ZDR条件](https://docs.cloud.google.com/gemini-enterprise-agent-platform/resources/zero-data-retention)
+- C: 外部送信なしの手動整理、または匿名化・最小化。匿名化しても再識別やセンシティブ内容が残れば要件を満たす保証はない。
+- D: 稼働系7日削除と事業者保持を分けて説明する要求変更案は所有者判断。無断変更しない。
+
+重大な保持・削除条件と Cloud Run停止時の削除経路が未解決のため、モデルや認証の本番向け実装修正は保留する。既存コードには `generateContent` と `countTokens`、共有／個人の別入力、送信直前再検証、予約・精算があり、Developer API鍵はサーバーの `KPN_GEMINI_KEY` で受ける。起動時の `KPN_*_VERIFIED` は運用者の申告であって事実を証明しない。モデルIDは現在 `cloud.ts` と型に固定、単価下限は `cloud.ts`、予算上限300円も同所にある。AI上限と終了処理の留保が別途必要。
+
+### モデル・認証（公式資料確認 2026-12-01）
+
+| Developer API候補 | 非キャッシュ標準テキスト入力／出力 USD/100万トークン | 提供・評価 |
+| --- | --- | --- |
+| `gemini-2.5-flash-lite` | 0.10／0.40 | 非推奨ではなく終了日未公表。ただし2.5系の利用は過去に利用した利用者に制限との記載があり、このプロジェクト／新規プロジェクトの利用可否は実呼出なしでは未確認。Google Cloud版とは別のライフサイクル。 |
+| `gemini-3.1-flash-lite` | 要再確認 | 公式表の最早終了日は2027-05-07。今後の新規採用には期間が短い。 |
+| `gemini-3.5-flash-lite` | 0.30／2.50、思考は出力扱い | 安定版、終了日未公表。構造化出力・思考対応。単一候補として合成評価を推奨、速度・日本語・決定抽出・議事録品質は未測定。 |
+
+3.5は思考レベル方式であり、現行2.5用 `thinkingBudget: 0` をそのまま使えると仮定しない。プロンプト・構造化JSON・思考を含む出力の課金計算と最大値、countTokensの契約、429／失敗時の不明債務をMockで検証する。実速度・レート枠は契約と実測次第。モデル終了日未公表は継続保証ではない。[モデル終了表](https://ai.google.dev/gemini-api/docs/deprecations) · [3.5仕様](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite) · [料金](https://ai.google.dev/gemini-api/docs/pricing) · [思考](https://ai.google.dev/gemini-api/docs/thinking)
+
+標準鍵は課金・クォータのプロジェクトを識別、認証鍵はサービスアカウントに紐付く。公式資料は2026-05-28以降AI Studioの新規鍵は認証鍵、制限なし標準鍵は拒否、制限付き標準鍵は引き続き利用可と記載。将来の一律停止日を確認できず推測しない。kpn-burenai専用の認証鍵と専用最小権限サービスアカウントを候補とし、Cloud Run側の秘密保管・更新・漏洩対応、他PJ非共用、ブラウザ／Git／ログ非出力を確認する。鍵の発行・取得は未実施。[認証鍵](https://ai.google.dev/gemini-api/docs/api-key)
+
+### 費用と停止（試算、請求額ではない）
+
+W06の4人モデルを3.5 Flash-Lite単一へ置換。A=ceil(分/2)の要約、S=ceil(分/20)の支援、H=ceil(分/30)の共有質問、M=人数×Hの個人質問、議事録1回。入力 `1400A+3200S+2800(H+M)+6000`、出力 `180A+450(S+H+M)+1000`。プロンプトと文脈を各入力仮定に含めた想定、思考は出力仮定に内包するが実測なし。再試行・為替・税などの余裕を一律15%、160円/USDとした単純近似であり、同時障害や価格急変・大量思考の保証ではない。各値はAIのみ円／月。
+
+| 人数・時間 | 月4回 | 月8回 | 月16回 | 月30回 |
+| --- | ---: | ---: | ---: | ---: |
+| 3人30分 | 21.62 | 43.25 | 86.49 | 162.18 |
+| 3人60分 | 38.55 | 77.10 | 154.19 | 289.11 |
+| 3人90分 | 57.01 | 114.01 | 228.03 | 427.55 |
+| 3人120分 | 73.93 | 147.86 | 295.72 | 554.48 |
+| 4人30分 | 23.07 | 46.14 | 92.28 | 173.02 |
+| 4人60分 | 41.44 | 82.88 | 165.76 | 310.80 |
+| 4人90分 | 61.35 | 122.69 | 245.38 | 460.09 |
+| 4人120分 | 79.72 | 159.43 | 318.86 | 597.87 |
+
+非AI費は既存利用・無料枠・日別集中・SKU・送信量が未確認で確定できない。W07の別実装／Google Cloud版モデルの4人120分×月8回の改善後全体試算114–320円、月30回383–1334円は、そのまま本実装の請求予測には使えない。Cloud Runはmin=0・request課金を候補としてCPU秒／転送、Firestoreは日別読み書き削除・保管、Hostingは配信、AuthはMAU、Schedulerは請求先あたり3ジョブ無料枠と他PJ利用、ログ・Secret Manager・保守／削除・ビルドを別途見積もる。[W07費用](https://github.com/kappa0303/kpn-burenai/blob/93e6ab3f2f5c4b44d242289aeb515efee0308d6e/docs/research/W07-runtime-cost-model.md) · [Scheduler](https://cloud.google.com/scheduler/pricing)
+
+提案配分はCloud Run 150、Developer API 250、その他100円、Functions/Vertex 0円。既存設定は未変更。AIアプリ内受付枠は例えば200円以下、残り50円を終了処理・未確定費用に留保する設計を提案し、予約済み債務を二重計上せず月跨ぎで維持することが前提。合算500円は目標で、無料枠を差し引く請求とgross推定額を使う利用額上限の判定は異なる。通知や上限の伝播遅延・実行中処理・固定資源で超過し得る。[利用額上限](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps)
+
+AI上限・障害・台帳不整合では新規AIを停止し、既存情報を可能な範囲で表示する。現行Cloud Runは `autoMaintenance:false`、認証付き外部呼出による定期削除に依存する。Cloud Run上限到達で全サービスが5xxになりSchedulerからも実行できない。Firestore TTLは非同期で下位コレクションも削除しないため7日厳守の単独根拠にならない。独立した削除実行主体や事前の削除余裕・障害通知を比較し、追加リソース・権限・費用を所有者が判断するまで本番運用を保留する。[Cloud Run制限](https://docs.cloud.google.com/run/docs/configuring/billing-settings) · [Firestore TTL](https://docs.cloud.google.com/firestore/native/docs/ttl)
+
+### 次の検証と所有者の判断
+
+保持条件とCloud Run停止下の削除方式を解決後、単一モデル／料金表を一元化し、Mockで鍵非露出、形式、countTokens、思考費用、予算超過・不明債務、同意撤回、個人分離、AI障害と既存機能を試験する。次に対象アカウントのAPI適格性、課金配分の変更要否、専用認証鍵と最小権限、削除実行主体と障害通知を所有者がまとめて判断する。現行のVertex 250／Gemini 0の設定は変更していない。PR #32はDraft、mainへのマージ・デプロイ・実データ／実AI検証は未実施。
+
+今回の確認: `npm run build`、`npm run build:cloud --workspace @kpn/api`、`npm run typecheck`、`npm run lint`、`npm test`（合成・Mock 163件）、`git diff --check` は成功。初回テスト実行は環境のローカルソケット制限で失敗し、許可されたネットワーク権限で再実行して成功した。実AI・実Meet・本番Firebase・請求・保持条件は未検証。
