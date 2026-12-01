@@ -177,3 +177,9 @@ blockquote footer { color: var(--muted); font-size: .85rem; }
 .timeline-facts p { margin: .2rem 0; color: #192d32; }
 .timeline-facts strong { color: #105b51; }
 .timeline-captions { border-top: 1px solid var(--line); }
+
+.demo-progress { width: min(100% - 2rem, 82rem); margin: .4rem auto; padding: .5rem .7rem; border: 1px solid #afc7c0; background: #eaf4ef; }
+.demo-progress p { margin: .1rem 0; font-size: .85rem; }
+.demo-progress-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.demo-progress-actions button { padding: .4rem .6rem; }
+@media (min-width: 900px) { .demo-progress { width: min(100% - 4rem, 82rem); } }

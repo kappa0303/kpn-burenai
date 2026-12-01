@@ -36,3 +36,23 @@ test('timeline updates an existing topic and returns to it without duplicate top
   assert.equal(timeline.topics.find(item => item.id === 'venue')?.version, 3);
   assert.throws(() => scenarioTimeline(-1, 1_000), RangeError);
 });
+
+test('scenario adapter keeps explicit agenda edits while scenario progresses', async () => {
+  const { createScenarioAdapter } = await import('../apps/web/src/demo-adapter');
+  let stage = 0;
+  const adapter = createScenarioAdapter(() => stage);
+  const request = { requestId: 'synthetic-test', signal: new AbortController().signal };
+  const initial = await adapter.agenda(request);
+  assert.equal(initial[0]?.state, '議論中');
+  await adapter.updateAgenda({ ...request, item: { ...initial[0]!, state: '結論確定', confirmed: true, conclusion: '確認した結論' } });
+  stage = 2;
+  const updated = await adapter.agenda(request);
+  assert.equal(updated[0]?.conclusion, '確認した結論');
+  assert.equal(updated[0]?.state, '結論確定');
+  assert.equal(updated[1]?.state, '議論中');
+  assert.equal((await adapter.timeline(request)).current, 'fee');
+  stage = 4;
+  const minutes = await adapter.minutes({ ...request, endedAt: Date.now() - 4000 });
+  assert.match(minutes.text ?? '', /会場は白ホール/);
+  assert.match(minutes.text ?? '', /参加費/);
+});

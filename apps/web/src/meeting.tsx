@@ -238,6 +238,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
   const shareAttempt = useRef<{ kind: Preview["kind"]; text: string; id: string }>(undefined);
   const operations = useRef(new Map<string, AbortController>());
   const panels = useRef<HTMLElement>(null);
+  const timelineAnchor = useRef<{ id: string; top: number; scrollY: number } | undefined>(undefined);
   const summary = projection?.summary;
   const connected = room.connection === 'online';
   const endedAt = summary?.endedAt;
@@ -274,13 +275,30 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
       if (!controller.signal.aborted && !agendaUpdate.current) { setAgenda(items); setAgendaError(''); }
     }).catch(() => { if (!controller.signal.aborted) setAgendaError('議題を取得できませんでした。'); });
     void adapter.timeline(request).then(value => {
-      if (!controller.signal.aborted) { setTimeline(value); setTimelineError(''); }
+      if (!controller.signal.aborted) {
+        if (demoMode && window.scrollY > 0) {
+          const visible = [...(panels.current?.querySelectorAll<HTMLElement>('.timeline-entry[data-topic-id]') ?? [])]
+            .filter(element => { const box = element.getBoundingClientRect(); return box.bottom > 0 && box.top < window.innerHeight; });
+          const anchor = visible.find(element => element.getBoundingClientRect().top >= 0) ?? visible[0];
+          if (anchor?.dataset.topicId) timelineAnchor.current = { id: anchor.dataset.topicId, top: anchor.getBoundingClientRect().top, scrollY: window.scrollY };
+        }
+        setTimeline(value); setTimelineError('');
+      }
     }).catch(() => { if (!controller.signal.aborted) setTimelineError('タイムラインを取得できませんでした。'); });
     void adapter.shared?.(request).then(value => {
       if (!controller.signal.aborted) setPosts(value);
     }).catch(() => { if (!controller.signal.aborted) setSharedState('failed'); });
     return () => controller.abort();
-  }, [adapter, connected, viewCursor, viewRefresh]);
+  }, [adapter, connected, viewCursor, viewRefresh, demoMode]);
+
+  useLayoutEffect(() => {
+    const anchor = timelineAnchor.current;
+    timelineAnchor.current = undefined;
+    if (!anchor || Math.abs(window.scrollY - anchor.scrollY) > 1) return;
+    const target = [...(panels.current?.querySelectorAll<HTMLElement>('.timeline-entry[data-topic-id]') ?? [])]
+      .find(element => element.dataset.topicId === anchor.id);
+    if (target) window.scrollBy(0, target.getBoundingClientRect().top - anchor.top);
+  }, [timeline]);
 
   useEffect(() => {
     if (!connected || summary?.state !== 'active' || !adapter.limits) return;
@@ -530,7 +548,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
           <div className="timeline-heading"><h2>タイムライン <small>Mock</small></h2><label>順序 <select aria-label="タイムラインの順序" value={timelineOrder} onChange={event => setTimelineOrder(event.target.value as 'newest' | 'oldest')}><option value="newest">最新順</option><option value="oldest">時系列順</option></select></label></div>
           {timelineError && <p role="status">{timelineError}</p>}
           {!timeline?.topics.length && <p>表示できる話題はありません。</p>}
-          {[...(timeline?.topics ?? [])].sort((a, b) => timelineOrder === 'newest' ? b.updatedAt - a.updatedAt : a.updatedAt - b.updatedAt).map(item => <article className="timeline-entry" key={item.id}>
+          {[...(timeline?.topics ?? [])].sort((a, b) => timelineOrder === 'newest' ? b.updatedAt - a.updatedAt : a.updatedAt - b.updatedAt).map(item => <article className="timeline-entry" data-topic-id={item.id} key={item.id}>
             <div className="timeline-entry-heading"><time dateTime={new Date(item.updatedAt).toISOString()}>{clock(item.updatedAt)}</time><h3>{item.title}</h3><span>{item.id === timeline?.current ? '現在の話題' : '過去の話題'}</span></div>
             <p>{item.summary}</p>
             <details><summary>詳細・根拠</summary><p>{item.confirmed ? '合成データ上で人が確認済み' : 'AI生成・確認待ち'} · 第{item.version}版{item.corrected && ' · 訂正あり・差分を再確認'}</p><Evidence answer={{ state: 'ready', evidenceId: item.evidenceId }} adapter={adapter} scope="meeting" /></details>

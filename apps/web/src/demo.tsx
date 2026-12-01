@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { CaptionEvent } from '@kpn/contracts';
-import { mockAi } from './ai';
+import { createScenarioAdapter } from './demo-adapter';
+import { scenario } from './demo-scenario';
 import { Meeting } from './meeting';
 import { DemoDisplay } from './demo-display';
 import type { Summary, Status } from './room';
@@ -9,31 +10,31 @@ import './style.css';
 
 const roomId = 'demo-synthetic-meeting';
 const at = (minute: number, second: number) => new Date(Date.UTC(2026, 10, 30, 12, minute, second)).toISOString();
-const captions: CaptionEvent[] = [
-  ['合成話者A', '会場は青ホールか白ホールが候補です。'],
-  ['合成話者B', '青は30席、白は50席です。'],
-  ['合成話者C', '参加費は会場費の見積もりを見てから決めたいです。'],
-  ['合成話者D', '白ホールの空き状況を金曜日までに確認します。']
-].map(([speakerName, text], index) => ({
-  meetingId: roomId, sessionId: 'demo-caption-session', eventId: `utterance-${index + 1}`, seq: index + 1, revision: 1,
-  speakerDisplayName: speakerName!, attribution: 'displayed',
-  firstSeenAt: at(0, (index + 1) * 35), capturedAt: at(0, (index + 1) * 35), state: 'final',
-  finalReason: 'idle', text: text!
-}));
+function captionsFor(stage: number, state: Summary['state']): CaptionEvent[] {
+  if (state === 'prepared') return [];
+  return scenario.slice(0, stage + 1).flatMap(item => item.captions).map(({ speaker, text }, index) => ({
+    meetingId: roomId, sessionId: 'demo-caption-session', eventId: `utterance-${index + 1}`, seq: index + 1, revision: 1,
+    speakerDisplayName: speaker, attribution: 'displayed', firstSeenAt: at(0, (index + 1) * 35), capturedAt: at(0, (index + 1) * 35),
+    state: 'final', finalReason: 'idle', text
+  }));
+}
 
 const memberList: Extract<Status, { participation: 'host' }>['members'] = ['A', 'B', 'C', 'D'].map(label => ({
   id: `speaker-${label.toLowerCase()}`, name: `合成話者${label}`, status: 'approved', consentConfirmed: true
 }));
 
-type DemoState = { summary: Summary; notice: string };
+type DemoState = { summary: Summary; notice: string; stage: number };
 const initialSummary: Summary = {
   roomId, title: '架空の交流会', state: 'prepared', version: 1, endedAt: null, expiresAt: Date.UTC(2026, 11, 7, 12),
   generation: 1, consentVersion: 1, explained: true, allConsented: true, myConsent: true, capturing: false,
-  cursor: `${roomId}:${captions.length}`, aiViewCursor: captions.length
+  cursor: `${roomId}:0`, aiViewCursor: 0
 };
 
-function Demo() {
-  const [state, setState] = useState<DemoState>({ summary: initialSummary, notice: '' });
+function Demo({ reset }: { reset: () => void }) {
+  const [state, setState] = useState<DemoState>({ summary: initialSummary, notice: '', stage: 0 });
+  const [auto, setAuto] = useState(true);
+  const stageRef = useRef(0);
+  stageRef.current = state.stage;
   const { summary } = state;
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
@@ -41,6 +42,16 @@ function Demo() {
     const timer = window.setInterval(() => setElapsed(value => value + 1), 1000);
     return () => { window.clearInterval(timer); };
   }, [summary.state]);
+  useEffect(() => {
+    if (!auto || summary.state !== 'active' || !summary.allConsented || !summary.explained) return;
+    const timer = window.setInterval(() => setState(current => {
+      if (current.summary.state !== 'active' || !current.summary.allConsented || current.stage >= scenario.length - 1) return current;
+      const stage = current.stage + 1;
+      return { ...current, stage, summary: { ...current.summary, aiViewCursor: stage, cursor: `${roomId}:${stage}` } };
+    }), 12000);
+    return () => window.clearInterval(timer);
+  }, [auto, summary.state, summary.allConsented, summary.explained]);
+  const captions = captionsFor(state.stage, summary.state);
   const status: Extract<Status, { participation: 'host' }> = {
     ...summary, participation: 'host', capturerId: 'speaker-a', members: memberList
   };
@@ -70,7 +81,7 @@ function Demo() {
         } else if (action === 'delete') {
           next = { ...previous, state: 'quarantined', capturing: false, version: previous.version + 1 };
         }
-        return { summary: next, notice: `${action}：このブラウザ内だけで模擬しました。データは送信していません。` };
+        return { ...current, summary: next, notice: `${action}：このブラウザ内だけで模擬しました。データは送信していません。` };
       });
       return true;
     },
@@ -79,7 +90,21 @@ function Demo() {
     refresh() {},
     csrf() { return 'local-only'; }
   } as unknown as ReturnType<typeof import('./use-room').useRoom>;
-  const createAdapter = useCallback((agenda: string[]) => mockAi(agenda), []);
+  const createAdapter = useCallback(() => createScenarioAdapter(() => stageRef.current), []);
+  const canAdvance = summary.state === 'active' && summary.allConsented && summary.explained;
+  function nextStage() {
+    setState(current => {
+      if (current.summary.state !== 'active' || !current.summary.allConsented || !current.summary.explained || current.stage >= scenario.length - 1) return current;
+      const stage = current.stage + 1;
+      return { ...current, stage, summary: { ...current.summary, aiViewCursor: stage, cursor: `${roomId}:${stage}` } };
+    });
+  }
+  function startInProgress() {
+    setState(current => {
+      if (current.summary.state !== 'prepared' || !current.summary.allConsented || !current.summary.explained || !current.summary.myConsent) return current;
+      return { ...current, stage: 3, summary: { ...current.summary, state: 'active', capturing: true, aiViewCursor: 3, cursor: `${roomId}:3`, version: current.summary.version + 1 } };
+    });
+  }
 
   return <>
     <aside className="demo-banner" aria-label="デモの制約">
@@ -89,9 +114,23 @@ function Demo() {
         <p>複数端末同期、実会議・字幕入力、認証、同意証跡、永続保存、資料アップロード、AIサービス、本番DB、実際の権限・削除保証は未対応です。</p>
       </details>
     </aside>
+    <section className="demo-progress" aria-label="合成デモの進行">
+      <strong>合成デモの進行</strong> <span>展開 {state.stage + 1} / {scenario.length}</span>
+      <p>自動進行は12秒ごと。会議の一時停止中・終了後は進みません。</p>
+      <div className="demo-progress-actions">
+        {summary.state === 'prepared' && <button type="button" disabled={!summary.allConsented || !summary.explained || !summary.myConsent} onClick={startInProgress}>進行中の合成会議を体験</button>}
+        <button type="button" disabled={!canAdvance || state.stage >= scenario.length - 1} onClick={nextStage}>次の展開へ</button>
+        <button type="button" aria-pressed={auto} onClick={() => setAuto(value => !value)}>{auto ? '自動進行を停止' : '自動進行を再開'}</button>
+        <button type="button" onClick={() => { if (window.confirm('合成デモをリセットしますか？このタブのチャットや操作内容は消えます。')) reset(); }}>デモをリセット</button>
+      </div>
+    </section>
     <Meeting room={room} agendaSeed={['会場を決める', '参加費を決める']} displayName="合成話者A" createAdapter={createAdapter} demoMode elapsedSeconds={elapsed} />
   </>;
 }
 
+function DemoRoot() {
+  const [generation, setGeneration] = useState(0);
+  return <Demo key={generation} reset={() => setGeneration(value => value + 1)} />;
+}
 const view = new URLSearchParams(location.search).get('view');
-createRoot(document.getElementById('root')!).render(view === 'camera' || view === 'shared' ? <DemoDisplay camera={view === 'camera'} /> : <Demo />);
+createRoot(document.getElementById('root')!).render(view === 'camera' || view === 'shared' ? <DemoDisplay camera={view === 'camera'} /> : <DemoRoot />);
