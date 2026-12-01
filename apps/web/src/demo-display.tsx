@@ -2,7 +2,7 @@ import { useState } from 'react';
 
 // This fixed projection is the entire input to the display. It cannot receive room,
 // chat, invitation or AI state from the operation screen.
-type PublicBoard = {
+export type PublicBoard = {
   topic: string; summary: string; updated: string; state: string;
   agenda: string[]; timeline: string[]; decisions: string[]; issues: string[]; todos: string[];
   confirmedPosts: string[];
@@ -16,11 +16,14 @@ const board: PublicBoard = {
   confirmedPosts: ['共有済み：次回までに会場費を確認']
 };
 
-type Density = 'simple' | 'standard' | 'dense';
+export type Density = 'simple' | 'standard' | 'dense';
 const densityLabels: Record<Density, string> = { simple: '簡潔', standard: '標準', dense: '高密度' };
-export function DemoDisplay({ camera }: { camera: boolean }) {
-  const density = new URLSearchParams(location.search).get('density');
-  const level: Density = density === 'simple' || density === 'dense' ? density : 'standard';
+export function DemoDisplay({ camera, publicBoard, density, embedded = false }: {
+  camera: boolean; publicBoard?: PublicBoard; density?: Density; embedded?: boolean;
+}) {
+  const queryDensity = new URLSearchParams(location.search).get('density');
+  const level: Density = density ?? (queryDensity === 'simple' || queryDensity === 'dense' ? queryDensity : 'standard');
+  const currentBoard = publicBoard ?? board;
   const [showChat, setShowChat] = useState(false);
   const [fullscreenError, setFullscreenError] = useState('');
   const count = camera ? (level === 'simple' ? 1 : level === 'dense' ? 3 : 2) : 3;
@@ -37,17 +40,17 @@ export function DemoDisplay({ camera }: { camera: boolean }) {
       <button type="button" onClick={() => void fullscreen()}>全画面切替</button>
       <button type="button" aria-pressed={showChat} onClick={() => setShowChat(value => !value)}>{showChat ? '共有チャットを隠す' : '共有チャットを表示'}</button>
       <a href="?view=shared" target="_blank" rel="noreferrer">別タブで開く</a>
-      <a href="./">操作画面へ</a><span role="status">{fullscreenError}</span>
+      {!embedded && <a href="./">操作画面へ</a>}<span role="status">{fullscreenError}</span>
     </nav></details>}
     <main className={`public-board ${camera ? 'camera-board' : 'shared-board'} ${level}`} aria-label={camera ? `仮想カメラ表示 ${densityLabels[level]}` : '共有表示'}>
-      <header><strong>会議支援 / 架空の交流会</strong><span>{board.state} · 更新 {board.updated}</span></header>
-      <p className="board-notice">固定合成データの表示例 · 他タブ・端末とは同期しません{camera && ` · ${densityLabels[level]}`}</p>
+      <header><strong>会議支援 / 架空の交流会</strong><span>{currentBoard.state} · 更新 {currentBoard.updated}</span></header>
+      <p className="board-notice">{embedded ? '同一タブの合成会議 · 別タブとは同期しません' : '固定合成データの表示例 · 他タブ・端末とは同期しません'}{camera && ` · ${densityLabels[level]}`}</p>
       <div className="board-grid">
-        <section className="board-section board-topic"><h2>現在の話題</h2><h1>{board.topic}</h1><p>{board.summary}</p></section>
-        {list('アジェンダ', board.agenda)}{list('直近のタイムライン', board.timeline)}
-        {list('決定事項', board.decisions)}{list('未解決事項', board.issues)}{list('ToDo · 担当 · 期限', board.todos)}
+        <section className="board-section board-topic"><h2>現在の話題</h2><h1>{currentBoard.topic}</h1><p>{currentBoard.summary}</p></section>
+        {list('アジェンダ', currentBoard.agenda)}{list('直近のタイムライン', currentBoard.timeline)}
+        {list('決定事項', currentBoard.decisions)}{list('未解決事項', currentBoard.issues)}{list('ToDo · 担当 · 期限', currentBoard.todos)}
       </div>
-      {!camera && showChat && <section className="board-chat"><h2>共有チャット（共有確定済み）</h2><p>{board.confirmedPosts[0]}</p></section>}
+      {!camera && showChat && <section className="board-chat"><h2>共有チャット（共有確定済み）</h2><p>{currentBoard.confirmedPosts[0] ?? '共有確定済みの投稿はありません。'}</p></section>}
     </main>
   </div>;
 }

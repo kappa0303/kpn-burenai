@@ -183,3 +183,16 @@ blockquote footer { color: var(--muted); font-size: .85rem; }
 .demo-progress-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
 .demo-progress-actions button { padding: .4rem .6rem; }
 @media (min-width: 900px) { .demo-progress { width: min(100% - 4rem, 82rem); } }
+
+/* The toolbar is outside the camera canvas so it is not part of the source image. */
+.demo-display-toolbar { min-height: 56px; display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; padding: .35rem .6rem; background: #e8eff4; }
+.demo-display-toolbar label { display: flex; align-items: center; gap: .3rem; }
+.demo-display-toolbar select { width: auto; }
+.demo-display-shell.embedded-camera { height: 100vh; display: flex; flex-direction: column; }
+.embedded-camera .camera-page { flex: 1; height: auto; min-height: 0; container-type: size; }
+.embedded-camera .display-page .camera-board { width: min(100cqw, 177.7778cqh); height: auto; aspect-ratio: 16 / 9; }
+.embedded-camera .camera-board { font-size: min(2.45cqw, 4.3555cqh); }
+.embedded-camera .camera-board.simple { font-size: min(2.9cqw, 5.1555cqh); }
+.embedded-camera .camera-board.dense { font-size: min(2.15cqw, 3.8222cqh); }
+.demo-display-shell:not(.embedded-camera) { min-height: 100vh; display: flex; flex-direction: column; }
+.demo-display-shell:not(.embedded-camera) .shared-page { min-height: 0; flex: 1; }

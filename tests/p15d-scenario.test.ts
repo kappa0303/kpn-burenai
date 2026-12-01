@@ -56,3 +56,12 @@ test('scenario adapter keeps explicit agenda edits while scenario progresses', a
   assert.match(minutes.text ?? '', /会場は白ホール/);
   assert.match(minutes.text ?? '', /参加費/);
 });
+
+test('public agenda projection omits unknown titles and private agenda fields', async () => {
+  const { publicAgenda } = await import('../apps/web/src/demo-scenario');
+  const result = publicAgenda([
+    { id: '0', title: '会場を決める', state: '議論中', confirmed: true, conclusion: '非公開の文字列' },
+    { id: '1', title: '秘密の議題', state: '未着手', confirmed: false }
+  ]);
+  assert.deepEqual(result, ['議論中 · 会場を決める']);
+});

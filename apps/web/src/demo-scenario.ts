@@ -62,3 +62,11 @@ export function scenarioTimeline(stage: number, startedAt: number): import('./ai
     decision: snapshot.decisions.join(' / '), deferred: '', issue: snapshot.issues.join(' / '), task: snapshot.todos.join(' / ')
   };
 }
+
+/** Only known synthetic agenda titles and known states may cross to the display. */
+export function publicAgenda(items: readonly import('./ai').AgendaItem[]): string[] {
+  const titles = new Set(['会場を決める', '参加費を決める', '広報の担当を決める', '募集人数を確認する', '当日の運営を考える']);
+  const states = new Set(['未着手', '議論中', '検討済み・結論未定', '結論確定']);
+  return items.filter(item => titles.has(item.title) && states.has(item.state))
+    .map(item => `${item.state} · ${item.title}`);
+}

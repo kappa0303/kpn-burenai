@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { createPortal } from 'react-dom';
 import type { CaptionEvent } from '@kpn/contracts';
 import { createScenarioAdapter } from './demo-adapter';
-import { scenario } from './demo-scenario';
+import { publicScenario, scenario } from './demo-scenario';
 import { Meeting } from './meeting';
 import { DemoDisplay } from './demo-display';
+import type { Density, PublicBoard } from './demo-display';
 import type { Summary, Status } from './room';
 import './style.css';
 
@@ -33,9 +35,15 @@ const initialSummary: Summary = {
 function Demo({ reset }: { reset: () => void }) {
   const [state, setState] = useState<DemoState>({ summary: initialSummary, notice: '', stage: 0 });
   const [auto, setAuto] = useState(true);
+  const [mode, setMode] = useState<'operation' | 'shared' | 'camera'>('operation');
+  const [density, setDensity] = useState<Density>('standard');
+  const [agendaProjection, setAgendaProjection] = useState<string[]>([]);
+  const [operationNode] = useState(() => document.createElement('div'));
+  const [updatedAt, setUpdatedAt] = useState(() => Date.now());
   const stageRef = useRef(0);
   stageRef.current = state.stage;
   const { summary } = state;
+  useEffect(() => { setUpdatedAt(Date.now()); }, [state.stage, summary.state, agendaProjection]);
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
     if (summary.state !== 'active') return;
@@ -106,7 +114,16 @@ function Demo({ reset }: { reset: () => void }) {
     });
   }
 
-  return <>
+  const publicState = summary.state === 'quarantined' ? 'ended' : summary.state;
+  const projection = publicScenario(state.stage, publicState);
+  const stateLabel = { prepared: '準備中', active: '会議中', paused: '一時停止中', ended: '終了', quarantined: '利用停止' };
+  const publicBoard: PublicBoard = {
+    topic: projection.topic, summary: projection.summary, state: stateLabel[summary.state],
+    updated: new Date(updatedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    agenda: agendaProjection, timeline: projection.timeline.slice(-3).reverse().map(item => `${item.stage + 1} · ${item.title}（第${item.version}版）`),
+    decisions: projection.decisions, issues: projection.issues, todos: projection.todos, confirmedPosts: []
+  };
+  const operation = <>
     <aside className="demo-banner" aria-label="デモの制約">
       <strong>固定合成データ · Mock AI</strong>
       <details><summary>デモの制約と安全上の案内</summary>
@@ -124,7 +141,20 @@ function Demo({ reset }: { reset: () => void }) {
         <button type="button" onClick={() => { if (window.confirm('合成デモをリセットしますか？このタブのチャットや操作内容は消えます。')) reset(); }}>デモをリセット</button>
       </div>
     </section>
-    <Meeting room={room} agendaSeed={['会場を決める', '参加費を決める']} displayName="合成話者A" createAdapter={createAdapter} demoMode elapsedSeconds={elapsed} />
+    <Meeting room={room} agendaSeed={['会場を決める', '参加費を決める']} displayName="合成話者A" createAdapter={createAdapter} demoMode elapsedSeconds={elapsed} onDemoModeChange={setMode} onPublicAgendaChange={setAgendaProjection} />
+  </>;
+  return <>
+    {mode === 'operation' ? <div key="operation" ref={host => { if (host && operationNode.parentNode !== host) host.appendChild(operationNode); }} /> :
+      <div key="display" className={`demo-display-shell ${mode === 'camera' ? 'embedded-camera' : ''}`}>
+        <nav className="demo-display-toolbar" aria-label="表示モードの切替">
+          <button type="button" onClick={() => setMode('operation')}>操作画面に戻る</button>
+          <button type="button" onClick={() => setMode(mode === 'camera' ? 'shared' : 'camera')}>{mode === 'camera' ? '共有表示' : 'カメラ表示'}</button>
+          {mode === 'camera' && <label>密度 <select aria-label="カメラ表示密度" value={density} onChange={event => setDensity(event.target.value as Density)}>
+            <option value="simple">簡潔</option><option value="standard">標準</option><option value="dense">高密度</option></select></label>}
+        </nav>
+        <DemoDisplay camera={mode === 'camera'} publicBoard={publicBoard} density={density} embedded />
+      </div>}
+    {createPortal(operation, operationNode)}
   </>;
 }
 

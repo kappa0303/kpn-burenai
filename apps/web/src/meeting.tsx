@@ -1,3 +1,4 @@
+import { publicAgenda } from './demo-scenario';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { agendaStates, aiLabel, explicitShare, mockAi, priority, privateDeadline, supportFeatures } from './ai';
 import type { AgendaItem, AiState, Answer, Evidence as Source, Feature, MeetingAi, Minutes, Request, SharedPost, Timeline } from './ai';
@@ -207,9 +208,9 @@ function MinutesView({ adapter, endedAt, canEdit, connected, cursor, readOnly = 
   </section>;
 }
 
-export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi, demoMode = false, elapsedSeconds = 0 }: {
+export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi, demoMode = false, elapsedSeconds = 0, onDemoModeChange, onPublicAgendaChange }: {
   room: ReturnType<typeof useRoom>; agendaSeed: string[]; displayName?: string;
-  createAdapter?: (agenda: string[]) => MeetingAi; demoMode?: boolean; elapsedSeconds?: number;
+  createAdapter?: (agenda: string[]) => MeetingAi; demoMode?: boolean; elapsedSeconds?: number; onDemoModeChange?: (mode: 'shared' | 'camera') => void; onPublicAgendaChange?: (items: string[]) => void;
 }) {
   const { status, projection } = room;
   const [adapter] = useState(() => createAdapter(agendaSeed));
@@ -220,6 +221,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
   const [desktopTab, setDesktopTab] = useState<Exclude<Tab, '会議'>>('支援');
   const [agenda, setAgenda] = useState<readonly AgendaItem[]>([]);
   const [timeline, setTimeline] = useState<Timeline>();
+  useEffect(() => { if (demoMode && onPublicAgendaChange) onPublicAgendaChange(publicAgenda(agenda)); }, [agenda, demoMode, onPublicAgendaChange]);
   const [agendaError, setAgendaError] = useState('');
   const [timelineError, setTimelineError] = useState('');
   const agendaUpdate = useRef<AbortController | undefined>(undefined);
@@ -276,7 +278,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
     }).catch(() => { if (!controller.signal.aborted) setAgendaError('議題を取得できませんでした。'); });
     void adapter.timeline(request).then(value => {
       if (!controller.signal.aborted) {
-        if (demoMode && window.scrollY > 0) {
+        if (demoMode && panels.current?.isConnected && window.scrollY > 0) {
           const visible = [...(panels.current?.querySelectorAll<HTMLElement>('.timeline-entry[data-topic-id]') ?? [])]
             .filter(element => { const box = element.getBoundingClientRect(); return box.bottom > 0 && box.top < window.innerHeight; });
           const anchor = visible.find(element => element.getBoundingClientRect().top >= 0) ?? visible[0];
@@ -480,7 +482,9 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
           <button type="button" disabled={room.busy || !connected} onClick={() => setConfirmEnd(true)}>終了</button>
         </>}
         <details className="demo-menu"><summary>表示モード</summary><div className="demo-menu-content">
-          <p>操作モードを表示中。以下は固定合成データの別タブ表示で、同期しません。</p>
+          <p>操作モードを表示中。同一タブの表示は会議の合成データを反映します。別タブは固定表示で同期しません。</p>
+          <button type="button" onClick={() => onDemoModeChange?.('shared')}>このタブで共有表示</button>
+          <button type="button" onClick={() => onDemoModeChange?.('camera')}>このタブでカメラ表示</button>
           <a href="?view=shared" target="_blank" rel="noreferrer">共有表示</a>
           <a href="?view=camera&amp;density=simple" target="_blank" rel="noreferrer">カメラ · 簡潔</a>
           <a href="?view=camera" target="_blank" rel="noreferrer">カメラ · 標準</a>
