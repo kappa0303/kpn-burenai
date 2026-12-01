@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import type { CaptionEvent } from '@kpn/contracts';
 import { mockAi } from './ai';
 import { Meeting } from './meeting';
+import { DemoDisplay } from './demo-display';
 import type { Summary, Status } from './room';
 import './style.css';
 
@@ -75,6 +76,10 @@ function Demo() {
   const createAdapter = useCallback((agenda: string[]) => mockAi(agenda), []);
 
   return <>
+    <nav aria-label="表示例"><a href="?view=shared" target="_blank" rel="noreferrer">共有表示例を別タブで開く</a>{' · '}
+      仮想カメラ表示例： <a href="?view=camera&amp;density=simple" target="_blank" rel="noreferrer">簡潔</a>{' / '}
+      <a href="?view=camera" target="_blank" rel="noreferrer">標準</a>{' / '}
+      <a href="?view=camera&amp;density=dense" target="_blank" rel="noreferrer">高密度</a>（別タブ）</nav>
     <aside className="demo-banner" aria-label="デモの制約">
       <strong>ブラウザデモ · 固定合成データ · Mock AI</strong>
       <p>状態・議題・チャットはこのタブ内だけで模擬します。通信・認証・保存・Meet接続はありません。このデモは統合試験やセキュリティ検証の代わりにはなりません。</p>
@@ -87,4 +92,5 @@ function Demo() {
   </>;
 }
 
-createRoot(document.getElementById('root')!).render(<Demo />);
+const view = new URLSearchParams(location.search).get('view');
+createRoot(document.getElementById('root')!).render(view === 'camera' || view === 'shared' ? <DemoDisplay camera={view === 'camera'} /> : <Demo />);

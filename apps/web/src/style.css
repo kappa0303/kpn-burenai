@@ -96,3 +96,33 @@ blockquote footer { color: var(--muted); font-size: .85rem; }
 }
 
 .meeting .answer, .meeting .row, .meeting .section { overflow-wrap: anywhere; }
+
+/* The camera canvas is an aspect-fitted 16:9 composition; cqw scales the
+   entire layout, including text, when an OBS source is reduced. */
+.display-page { min-height: 100vh; background: #101b29; color: #fff; }
+.display-page .public-board { box-sizing: border-box; width: 100%; max-width: none; margin: 0; color: #fff; background: #101b29; }
+.public-board * { box-sizing: border-box; }
+.public-board header { display: flex; justify-content: space-between; align-items: center; gap: 1em; border-bottom: .12em solid #6e8498; padding-bottom: .35em; }
+.public-board header span, .board-notice { color: #d2e2ed; }
+.board-notice { margin: .35em 0 .2em; font-size: .72em; }
+.board-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .65em 1.3em; }
+.board-section { min-width: 0; border-bottom: 1px solid #516a7c; }
+.board-section h2, .board-chat h2 { color: #aee5ff; font-size: .85em; line-height: 1.2; margin: .35em 0; }
+.board-section h1 { color: #fff; font-size: 1.4em; line-height: 1.15; margin: .1em 0; }
+.board-section p, .board-section ul, .board-chat p { color: #fff; margin: .25em 0 .55em; line-height: 1.4; }
+.board-section ul { padding-left: 1.1em; }
+.board-section li { margin: .12em 0; }
+.camera-page { display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.display-page .camera-board { width: min(100vw, 177.7778vh); height: min(100vh, 56.25vw); min-height: 0; overflow: hidden; padding: 2.2cqw; container-type: inline-size; }
+/* The root uses viewport units, because its own container units refer to the parent. */
+.camera-board { font-size: min(2.45vw, 4.3555vh); }
+.camera-board.simple { font-size: min(2.9vw, 5.1555vh); }
+.camera-board.dense { font-size: min(2.15vw, 3.8222vh); }
+.camera-board header { font-size: .75em; }
+.shared-page .public-board { padding: 1.5vw 2vw; font-size: min(2vw, 30px); }
+.display-controls { padding: .25rem 1rem; background: #e8eff4; color: #15283a; }
+.display-controls summary { min-height: 36px; cursor: pointer; }
+.display-controls nav { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.display-controls button { min-height: 44px; }
+.display-controls a { color: #123d70; }
+.board-chat { border-top: 1px solid #516a7c; }
