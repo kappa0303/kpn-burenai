@@ -27,7 +27,10 @@ async function start() {
   // This guard does not replace deployment review or verification of the
   // external retention schedule and complete cloud billing limits.
   if (required('K_SERVICE') !== 'kpn-burenai-api' || required('GOOGLE_CLOUD_PROJECT') !== 'kpn-burenai' ||
-      required('KPN_RETENTION_SCHEDULE_VERIFIED') !== 'yes') throw new Error('unsafe-cloud-configuration');
+      required('KPN_RETENTION_SCHEDULE_VERIFIED') !== 'yes' ||
+      required('KPN_GEMINI_PAID_TIER_VERIFIED') !== 'yes' ||
+      required('KPN_BUDGET_ALERTS_VERIFIED') !== 'yes' ||
+      required('KPN_CLOUD_LIMITS_VERIFIED') !== 'yes') throw new Error('unsafe-cloud-configuration');
   const host = required('KPN_HOST_UID');
   const operator = required('KPN_OPERATOR_UID');
   if (host === operator) throw new Error('unsafe-cloud-configuration');
