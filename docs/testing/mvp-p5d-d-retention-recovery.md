@@ -49,3 +49,10 @@
 | R14 | Chromium Web。運用画面の情報は件数、遅延、索引準備状態 |
 | R15 | 月跨ぎ、未確定債務、予算停止中の削除、操作測定 |
 | R16 | 認可・同意・個人カナリア・隔離・監査境界。外部配送/IAMは後工程 |
+# 2026-12-02 Cloud補助TTL・削除検証追記
+
+- `cloud-firestore.test.ts`: 合成Firestore応答で、会議親・AI派生・字幕line/receipt・議事録にそれぞれTTL時刻を付け、削除台帳にはTTLを付けないこと、終了前の時刻が可能な終了＋7日を早めないことを確認。FirestoreのTTL削除そのものは試験していない。
+- `npm test`: 166件成功。既存のメモリ／合成HTTP試験が期限・アクセス拒否、削除途中の障害と再試行、ページ別子削除、復旧隔離、予算台帳を検査。Cloud Run停止時の実データ削除を保証するテストではない。
+- `npm run build`、Cloud API／demo build、typecheck、lint、`git diff --check`、preflightの `bash -n`: 成功。
+- `npm run test:emulator`: Firestore Emulator 1.22.0のJARを `storage.googleapis.com` から取得できず起動前に失敗。Cloud Firestore、TTL、料金、監視、Cloud Run停止中の実削除、Cloud Shellスクリプトの実行は未検証。
+- 安全上の残件、既存文書のバックフィル、TTL時刻の遅延、スイープのプロセス内カーソル、削除失敗通知と独立削除の不足は [配備手順](../handover/production-deployment.md) を参照。

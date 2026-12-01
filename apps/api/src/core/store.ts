@@ -1,4 +1,4 @@
-import type { HostSession, Ledger, Tombstone } from './models';
+import type { HostSession, Ledger, Room, Tombstone } from './models';
 import type { CaptionHead } from './caption-storage';
 import { assertLocalEnvironment, local } from '../local-config';
 
@@ -250,7 +250,28 @@ function makeFirestoreStore(projectId: string, request: FirestoreTransport): Sto
               return [[key, keysOnly ? undefined : decode(document)]];
             }));
           };
-          const { value, writes } = await run(await get(keys), { get, page });
+          const initial = await get(keys);
+          const { value, writes } = await run(initial, { get, page });
+          // A room cannot be ended after its current ledger expiry: before end,
+          // expiry + 7 days is therefore a conservative upper bound on the
+          // eventual end + 7 days. Never TTL the independent ledger itself.
+          const roomIds = new Set(Object.entries(writes ?? {}).flatMap(([key, record]) => {
+            if (record === null) return [];
+            const match = /^(?:rooms|meetingai|minutes)\/([A-Za-z0-9_-]{1,128})(?:\/captionsplit\/[A-Za-z0-9_-]{1,128})?$/.exec(key);
+            return match ? [match[1]!] : [];
+          }));
+          const needed = [...roomIds].flatMap(id => [`rooms/${id}`, `ledgers/${id}`])
+            .filter(key => !initial.has(key) && !(key in (writes ?? {})));
+          const additional = await get(needed);
+          const data = (key: string) => key in (writes ?? {}) ? writes![key] : initial.has(key) ? initial.get(key) : additional.get(key);
+          const expiryByRoom = new Map<string, number>();
+          for (const id of roomIds) {
+            const room = data(`rooms/${id}`) as Room | undefined | null;
+            const ledger = data(`ledgers/${id}`) as Ledger | undefined | null;
+            if (!room || !ledger || ledger.deleted || !Number.isSafeInteger(ledger.expires) || ledger.expires <= 0) continue;
+            const expires = ledger.expires + (room.state === 'ended' ? 0 : 7 * 24 * 60 * 60 * 1000);
+            if (Number.isSafeInteger(expires) && expires <= 253402300799999) expiryByRoom.set(id, expires);
+          }
           const mutations = Object.entries(writes ?? {}).map(([key, record]) => {
             if (!reviewed.has(key)) throw new Error('unread-write');
             const name = `${database}/${key}`;
@@ -258,10 +279,8 @@ function makeFirestoreStore(projectId: string, request: FirestoreTransport): Sto
             const payload = JSON.stringify(record);
             if (Buffer.byteLength(payload) > 750_000) throw new Error('record-limit');
             const head = key.includes('/captionsplit/line-') ? record as CaptionHead : undefined;
-            // TTL is only a backup for host sessions. Meeting ledgers and
-            // parent documents must survive until the cascading deletion job
-            // has removed every dependent record and retained its evidence.
-            const expiry = key.startsWith('sessions/') ? (record as HostSession).expires : undefined;
+            const roomId = /^(?:rooms|meetingai|minutes)\/([A-Za-z0-9_-]{1,128})(?:\/captionsplit\/[A-Za-z0-9_-]{1,128})?$/.exec(key)?.[1];
+            const expiry = key.startsWith('sessions/') ? (record as HostSession).expires : roomId ? expiryByRoom.get(roomId) : undefined;
             const sessionTtl = Number.isSafeInteger(expiry) && expiry! > 0 && expiry! <= 253402300799999
               ? { timestampValue: new Date(expiry!).toISOString() } : undefined;
             return { update: { name, fields: { payload: { stringValue: payload },

@@ -175,6 +175,7 @@ export function Operator({ csrf, close }: { csrf: string; close: () => void }) {
           <div key={label}><dt>{label}</dt><dd>{value} 件</dd></div>)}
       </dl>
       {deletion.indexing && <p>旧レコードの索引作成中です。集計に未反映のデータがあります。</p>}
+      {deletion.queued > 0 && <p role="alert">削除期限到達または削除要求済みで未完了の対象が {deletion.queued} 件あります。処理状況を確認してください。</p>}
       {deletion.overdue > 0 && <p role="alert">削除期限を1日以上過ぎた対象が {deletion.overdue} 件あります。</p>}
       <form className="flow" onSubmit={event => { event.preventDefault(); void act('retry'); }}>
         <label>期限到達または削除要求済みの会議ID<input required pattern="[A-Za-z0-9_\\-]{1,128}"
