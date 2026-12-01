@@ -45,6 +45,24 @@ test('rolling budget carries unresolved reservations across JST month changes an
   assert.equal(await ledger.reserve('overflow', 1), false);
 });
 
+test('minutes budget is separate from normal spending and carries uncertain costs across months', async () => {
+  const { rollingRealAiBudget, realAiBudgetSummary } = await import('../apps/api/src/core/real-ai-budget');
+  const store = memoryStore();
+  let now = Date.parse('2026-12-31T14:59:00Z');
+  const normal = rollingRealAiBudget(store, () => now, 200);
+  const minutes = rollingRealAiBudget(store, () => now, 50, 'minutes');
+  assert.equal(await normal.reserve('normal', 200), true);
+  assert.equal(await normal.reserve('over', 1), false);
+  assert.equal(await minutes.reserve('minutes', 50), true);
+  await minutes.settle('minutes', { kind: 'unknown' });
+  now = Date.parse('2026-12-31T15:01:00Z');
+  assert.equal(await minutes.reserve('later', 1), false);
+  assert.equal((await realAiBudgetSummary(store, () => now, 50, 'minutes')).held, 50);
+  await minutes.settle('minutes', { kind: 'known', micros: 40 });
+  assert.equal(await minutes.reserve('later', 10), true);
+  assert.equal(await minutes.reserve('over', 1), false);
+});
+
 test('operator budget view exposes real estimates only to the operator', async () => {
   const { coreServer } = await import('../apps/api/src/core/http');
   const { phaseOneFixture, verifySynthetic } = await import('./p1-fixture');

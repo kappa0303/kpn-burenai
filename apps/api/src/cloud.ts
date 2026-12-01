@@ -28,7 +28,9 @@ export function cloudServer(config: CloudConfig) {
   const store = cloudFirestoreStore({ projectId: 'kpn-burenai', accessToken: config.accessToken, transport: config.transport });
   const account = firebaseAccount({ webApiKey: config.firebaseWebKey, roles: config.roles, transport: config.transport });
   const budget = rollingRealAiBudget(store, clock, config.aiBudgetMicros);
-  const providers = geminiProviders({ apiKey: config.geminiKey, budget, clock,
+  const minutesLimit = 50_000_000;
+  const minutesBudget = rollingRealAiBudget(store, clock, minutesLimit, 'minutes');
+  const providers = geminiProviders({ apiKey: config.geminiKey, budget, minutesBudget, clock,
     maxInputTokens: config.maxInputTokens, maxOutputTokens: config.maxOutputTokens,
     inputMicrosPerToken: config.inputMicrosPerToken, outputMicrosPerToken: config.outputMicrosPerToken,
     maximumMicros: config.maximumMicros, transport: config.transport });
@@ -36,5 +38,5 @@ export function cloudServer(config: CloudConfig) {
   // invokes maintenance; a one-second in-process poll would add avoidable reads.
   return coreServer(store, { clock, account, providers, autoMaintenance: false, webOrigin: 'https://kpn-burenai.web.app',
     secureCookies: true, captureExtensionId: config.captureExtensionId, maintenanceToken: config.maintenanceToken,
-    realBudgetLimit: config.aiBudgetMicros });
+    realBudgetLimit: config.aiBudgetMicros, realMinutesBudgetLimit: minutesLimit });
 }

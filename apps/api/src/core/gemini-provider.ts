@@ -10,7 +10,7 @@ export interface RealAiBudget {
 type Usage = { promptTokenCount?: unknown; candidatesTokenCount?: unknown; thoughtsTokenCount?: unknown };
 export const geminiModel = 'gemini-3.5-flash-lite' as const;
 type Config = {
-  apiKey: string; budget: RealAiBudget;
+  apiKey: string; budget: RealAiBudget; minutesBudget?: RealAiBudget;
   // Conservative externally verified ceiling, in millionths of a yen.
   maximumMicros: number; maxInputTokens: number; maxOutputTokens: number;
   inputMicrosPerToken: number; outputMicrosPerToken: number;
@@ -41,7 +41,8 @@ export function geminiProviders(config: Config): { shared: MeetingSharedProvider
     // A byte ceiling is not a token count. Until token counting is available,
     // the configured reservation must conservatively cover the provider's limit.
     if (Buffer.byteLength(JSON.stringify(parsed.data)) > parsed.data.limits.inputBytes) return { status: 'refused', usage: null };
-    if (!await config.budget.reserve(raw.reservationId, config.maximumMicros)) return { status: 'refused', usage: null };
+    const budget = raw.purpose === 'minutes' ? config.minutesBudget ?? config.budget : config.budget;
+    if (!await budget.reserve(raw.reservationId, config.maximumMicros)) return { status: 'refused', usage: null };
     let outcome: { kind: 'known'; micros: number } | { kind: 'unknown' } = { kind: 'unknown' };
     let result: unknown = { status: 'refused', usage: null };
     try {
@@ -86,7 +87,7 @@ export function geminiProviders(config: Config): { shared: MeetingSharedProvider
       if (checked.success && checked.data.status === 'ok' && checked.data.scope === raw.scope &&
           checked.data.requestId === raw.requestId) result = checked.data;
     } catch { /* Provider errors must not expose content or release uncertain cost. */ }
-    finally { await config.budget.settle(raw.reservationId, outcome); }
+    finally { await budget.settle(raw.reservationId, outcome); }
     return result;
   }
   return { shared: { kind: 'real', generateShared: generate }, private: { generatePrivate: generate } };

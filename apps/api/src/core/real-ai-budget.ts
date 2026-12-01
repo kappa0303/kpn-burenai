@@ -50,19 +50,20 @@ export function realAiBudget(store: Store, month: string, limit: number): RealAi
 
 // Reservations are globally indexed so a request cannot be replayed after a
 // JST month boundary. Unsettled amounts remain held across month boundaries.
-export function rollingRealAiBudget(store: Store, clock: () => number, limit: number): RealAiBudget {
+export function rollingRealAiBudget(store: Store, clock: () => number, limit: number, bucket: 'normal' | 'minutes' = 'normal'): RealAiBudget {
   if (!validAmount(limit) || limit === 0 || limit > 500_000_000) throw new Error('invalid-budget-configuration');
   const monthAt = () => {
     const time = clock();
     if (!Number.isFinite(time)) throw new Error('invalid-clock');
     return new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', timeZone: 'Asia/Tokyo' }).format(new Date(time));
   };
-  const globalKey = 'realaiglobal/current';
+  const prefix = bucket === 'normal' ? 'realai' : 'realaiminutes';
+  const globalKey = `${prefix}global/current`;
   const reservationKey = (id: string) => {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error('invalid-reservation');
-    return `realaiindex/${id}`;
+    return `${prefix}index/${id}`;
   };
-  const monthKey = (month: string) => `realaimonths/${month}`;
+  const monthKey = (month: string) => `${prefix}months/${month}`;
   const readGlobal = (value: unknown) => {
     const global = (value ?? { held: 0, limit }) as { held: number; limit: number };
     if (!validAmount(global.held) || global.limit !== limit || global.held > limit) throw new Error('invalid-budget-state');
@@ -116,12 +117,13 @@ export function rollingRealAiBudget(store: Store, clock: () => number, limit: nu
 
 // Read-only operator view; amounts are conservative application estimates,
 // not a replacement for the provider and Cloud Billing invoices.
-export async function realAiBudgetSummary(store: Store, clock: () => number, limit: number) {
+export async function realAiBudgetSummary(store: Store, clock: () => number, limit: number, bucket: 'normal' | 'minutes' = 'normal') {
   if (!validAmount(limit) || limit === 0 || limit > 300_000_000) throw new Error('invalid-budget-configuration');
   const time = clock();
   if (!Number.isFinite(time)) throw new Error('invalid-clock');
   const month = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', timeZone: 'Asia/Tokyo' }).format(new Date(time));
-  const globalKey = 'realaiglobal/current', monthKey = `realaimonths/${month}`;
+  const prefix = bucket === 'normal' ? 'realai' : 'realaiminutes';
+  const globalKey = `${prefix}global/current`, monthKey = `${prefix}months/${month}`;
   return store.transact([globalKey, monthKey], records => {
     const global = (records.get(globalKey) ?? { held: 0, limit }) as { held: number; limit: number };
     const current = (records.get(monthKey) ?? { spent: 0 }) as { spent: number };

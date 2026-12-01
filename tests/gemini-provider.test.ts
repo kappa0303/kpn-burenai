@@ -71,3 +71,19 @@ test('revocation between token count and generation prevents the second dispatch
   assert.equal(urls.length, 1); assert.match(urls[0]!, /:countTokens$/);
   assert.deepEqual(entries[1], ['settle', 'reservation', { kind: 'unknown' }]);
 });
+
+test('minutes use their dedicated reservation, not the normal budget', async () => {
+  const calls: string[] = [];
+  const budget = (label: string): RealAiBudget => ({
+    async reserve() { calls.push(`reserve-${label}`); return true; },
+    async settle() { calls.push(`settle-${label}`); }
+  });
+  const provider = geminiProviders({ apiKey: 'synthetic-key', budget: budget('normal'), minutesBudget: budget('minutes'),
+    maximumMicros: 5000, maxInputTokens: 1000, maxOutputTokens: 100, inputMicrosPerToken: 1,
+    outputMicrosPerToken: 2, async transport() { throw new Error('synthetic-offline'); } });
+  const { question: _question, ...common } = request;
+  void _question;
+  await provider.shared.generateShared({ ...common, scope: 'shared', purpose: 'minutes', currentTopic: null, agendaTitles: [] },
+    new AbortController().signal, async () => {});
+  assert.deepEqual(calls, ['reserve-minutes', 'settle-minutes']);
+});

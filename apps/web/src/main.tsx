@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { connectedAi } from './connected-ai';
+import { AiConsentNotice } from './ai-consent-notice';
 import { Meeting } from './meeting';
 import { Operator } from './operator';
 import { api, errorText, roomPath, validRoom } from './room';
@@ -138,7 +139,7 @@ function Entrance({ open }: { open: (session: Session, agenda?: string[]) => voi
         {roomInput}
         <label>参加コード<input required name="code" autoComplete="off" maxLength={128} /></label>
         <label>表示名<input required name="name" maxLength={85} /></label>
-        <p>指定担当者が字幕を取得し、会議支援や議事録に使います。本システムが管理する共有データと派生データは会議終了から最大7日で削除します。AI利用時は字幕や質問をGoogleの有料Gemini APIへ送信します。Googleは安全対策や法的対応のため入力・回答を一定期間記録し、国外で処理・保存する場合があります。事業者内部の記録はGoogleの規約に従います。利用者は18歳以上である必要があります。個人チャットは他の参加者に共有されません。</p>
+        <AiConsentNotice />
         <label className="check"><input type="checkbox" required name="consent" />説明を確認し、参加に同意します</label>
         <button className="primary" disabled={busy}>参加を申請</button>
       </form>

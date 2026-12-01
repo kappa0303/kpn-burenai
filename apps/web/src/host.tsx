@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Summary, Status } from './room';
 import type { useRoom } from './use-room';
+import { AiConsentNotice } from './ai-consent-notice';
 
 export const stateLabels = {
   prepared: '準備中', active: '会議中', paused: '一時停止中', ended: '終了', quarantined: '隔離・利用不可'
@@ -79,7 +80,8 @@ export function RoomControls({ room, status, summary, readOnly = false }: {
   return <details className="section controls" open={summary.state === 'prepared' || summary.state === 'paused' ? true : undefined}>
     <summary>{host ? '主催者操作・同意' : '本人の同意・退出'}</summary>
     {!afterMeeting && <>
-      <p>Meet参加者全員に字幕取得、Googleの有料Gemini APIへの字幕・質問の送信、終了後の議事録作成を説明し同意を確認してください。本システムが管理する共有データと派生データは終了後最大7日で削除します。Googleは安全対策や法的対応のため入力・回答を一定期間記録し、国外で処理・保存する場合があります。事業者内部の記録はGoogleの規約に従います。利用者は18歳以上である必要があります。個人チャットは他の参加者に共有されません。Meetへの入退室は自動検知されません。</p>
+      <AiConsentNotice />
+      <p>Meetへの入退室は自動検知されません。全員への説明と同意を確認してください。</p>
       <ul className="plain">
         <li>本人の同意{"　"}{summary.myConsent ? '同意済み' : '同意が必要'}</li>
         <li>全員の同意{"　"}{summary.allConsented ? '確認済み' : '確認待ち'}</li>

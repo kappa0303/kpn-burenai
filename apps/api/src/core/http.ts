@@ -76,12 +76,12 @@ function send(response: ServerResponse, status: number, data: object) {
 
 export function coreServer(store: Store, {
   clock = Date.now, account = emulatorAccount, log = safeLog, autoMaintenance = true, privateSaveMs = 300_000,
-  syntheticExtension = false, isolatedRecovery = false, providers, webOrigin = localOrigin, secureCookies = false, captureExtensionId, maintenanceToken, realBudgetLimit
+  syntheticExtension = false, isolatedRecovery = false, providers, webOrigin = localOrigin, secureCookies = false, captureExtensionId, maintenanceToken, realBudgetLimit, realMinutesBudgetLimit
 }: {
   clock?: Clock; account?: VerifyAccount; log?: SafeLogger; autoMaintenance?: boolean; privateSaveMs?: number;
   syntheticExtension?: boolean; isolatedRecovery?: boolean;
   providers?: { private: MeetingPrivateProvider; shared: MeetingSharedProvider };
-  webOrigin?: string; secureCookies?: boolean; captureExtensionId?: string; maintenanceToken?: string; realBudgetLimit?: number;
+  webOrigin?: string; secureCookies?: boolean; captureExtensionId?: string; maintenanceToken?: string; realBudgetLimit?: number; realMinutesBudgetLimit?: number;
 } = {}) {
   const origin = webOrigin;
   if (origin !== localOrigin && (!secureCookies || origin !== 'https://kpn-burenai.web.app')) {
@@ -238,7 +238,8 @@ export function coreServer(store: Store, {
       if (path === '/api/admin/budget') {
         const budget = await lifecycle.budget(identity(request, cookie), 'view');
         if (realBudgetLimit === undefined) return budget;
-        return { ...budget, realAi: await realAiBudgetSummary(store, clock, realBudgetLimit) };
+        return { ...budget, realAi: await realAiBudgetSummary(store, clock, realBudgetLimit),
+          ...(realMinutesBudgetLimit === undefined ? {} : { realAiMinutes: await realAiBudgetSummary(store, clock, realMinutesBudgetLimit, 'minutes') }) };
       }
       if (room && (room[2] === 'status' || room[2] === 'snapshot' || room[2] === 'sync')) {
         const asOf = url.searchParams.getAll(room[2] === 'snapshot' ? 'page' : 'after');
