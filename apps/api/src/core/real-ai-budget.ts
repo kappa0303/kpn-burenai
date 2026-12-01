@@ -47,3 +47,69 @@ export function realAiBudget(store: Store, month: string, limit: number): RealAi
     }
   };
 }
+
+// Reservations are globally indexed so a request cannot be replayed after a
+// JST month boundary. Unsettled amounts remain held across month boundaries.
+export function rollingRealAiBudget(store: Store, clock: () => number, limit: number): RealAiBudget {
+  if (!validAmount(limit) || limit === 0 || limit > 500_000_000) throw new Error('invalid-budget-configuration');
+  const monthAt = () => {
+    const time = clock();
+    if (!Number.isFinite(time)) throw new Error('invalid-clock');
+    return new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', timeZone: 'Asia/Tokyo' }).format(new Date(time));
+  };
+  const globalKey = 'realaiglobal/current';
+  const reservationKey = (id: string) => {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error('invalid-reservation');
+    return `realaiindex/${id}`;
+  };
+  const monthKey = (month: string) => `realaimonths/${month}`;
+  const readGlobal = (value: unknown) => {
+    const global = (value ?? { held: 0, limit }) as { held: number; limit: number };
+    if (!validAmount(global.held) || global.limit !== limit || global.held > limit) throw new Error('invalid-budget-state');
+    return global;
+  };
+  const readMonth = (value: unknown) => {
+    const month = (value ?? { spent: 0 }) as { spent: number };
+    if (!validAmount(month.spent) || month.spent > limit) throw new Error('invalid-budget-state');
+    return month;
+  };
+  return {
+    async reserve(id, maximum) {
+      if (!validAmount(maximum) || !maximum) return false;
+      const month = monthAt(), index = reservationKey(id), period = monthKey(month);
+      return store.transact([globalKey, index, period], records => {
+        const global = readGlobal(records.get(globalKey));
+        const current = readMonth(records.get(period));
+        if (records.get(index) !== undefined || maximum > limit - current.spent - global.held) return { value: false };
+        return { value: true, writes: { [globalKey]: { ...global, held: global.held + maximum },
+          [index]: { month, maximum, state: 'held' } } };
+      });
+    },
+    async settle(id, outcome) {
+      const index = reservationKey(id), currentMonth = monthAt();
+      // The index is immutable with respect to the reservation month; the
+      // transaction below rechecks it before making any accounting changes.
+      const origin = await store.transact([index], records => ({ value: records.get(index) as { month?: unknown } | undefined }));
+      if (typeof origin?.month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(origin.month) || origin.month > currentMonth) {
+        throw new Error('invalid-reservation-state');
+      }
+      const originalKey = monthKey(origin.month), currentKey = monthKey(currentMonth);
+      await store.transact([globalKey, index, originalKey, currentKey], records => {
+        const global = readGlobal(records.get(globalKey));
+        const reservation = records.get(index) as { month: string; maximum: number; state: string } | undefined;
+        if (!reservation || reservation.month !== origin.month || !validAmount(reservation.maximum) ||
+            !['held', 'unknown'].includes(reservation.state) || global.held < reservation.maximum) throw new Error('invalid-reservation-state');
+        if (outcome.kind === 'unknown') return { value: undefined, writes: { [index]: { ...reservation, state: 'unknown' } } };
+        if (!validAmount(outcome.micros) || outcome.micros > reservation.maximum) throw new Error('invalid-settlement');
+        const original = readMonth(records.get(originalKey)), current = readMonth(records.get(currentKey));
+        if (original.spent + outcome.micros > limit || current.spent + outcome.micros > limit) throw new Error('invalid-settlement');
+        const writes: Record<string, object> = { [globalKey]: { ...global, held: global.held - reservation.maximum },
+          [originalKey]: { spent: original.spent + outcome.micros },
+          [index]: { ...reservation, state: 'settled', actual: outcome.micros } };
+        // Charge both months conservatively if the provider's billing month is uncertain.
+        if (currentKey !== originalKey) writes[currentKey] = { spent: current.spent + outcome.micros };
+        return { value: undefined, writes };
+      });
+    }
+  };
+}

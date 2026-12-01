@@ -29,3 +29,18 @@ test('invalid configuration and changing a configured monthly limit fail closed'
   assert.equal(await realAiBudget(store, '2026-12', 100).reserve('r', 20), true);
   await assert.rejects(realAiBudget(store, '2026-12', 200).reserve('other', 10));
 });
+
+test('rolling budget carries unresolved reservations across JST month changes and prevents replay', async () => {
+  const { rollingRealAiBudget } = await import('../apps/api/src/core/real-ai-budget');
+  let now = Date.parse('2026-12-31T14:59:00Z');
+  const ledger = rollingRealAiBudget(memoryStore(), () => now, 100);
+  assert.equal(await ledger.reserve('request', 80), true);
+  now = Date.parse('2026-12-31T15:01:00Z');
+  assert.equal(await ledger.reserve('request', 1), false);
+  assert.equal(await ledger.reserve('other', 21), false);
+  await ledger.settle('request', { kind: 'unknown' });
+  assert.equal(await ledger.reserve('other', 21), false);
+  await ledger.settle('request', { kind: 'known', micros: 70 });
+  assert.equal(await ledger.reserve('other', 30), true);
+  assert.equal(await ledger.reserve('overflow', 1), false);
+});

@@ -96,6 +96,7 @@ export class SyntheticCapture {
     this.pending = [];
     this.inFlight = undefined;
     this.tracker = this.source = undefined;
+    this.liveInput = false;
     this.controller?.abort();
     this.phase = 'stopped';
     this.reason = reason;
@@ -202,6 +203,7 @@ export class SyntheticCapture {
   start(participants, endurance = false) {
     if (this.phase !== 'ready' || ![3, 4].includes(participants) || typeof endurance !== 'boolean') fail('state');
     this.assertLive();
+    this.liveInput = false;
     this.phase = 'capturing';
     this.startedAt = this.now();
     this.flushAt = this.startedAt + 10_000;
@@ -216,6 +218,36 @@ export class SyntheticCapture {
     this.index = 0;
     this.seq = 0;
     this.pendingBytes = 0;
+  }
+
+  // A live source may only attach after explicit consent and a paired lease.
+  // The caller is responsible for authenticating and pinning the Meet tab.
+  startLive(confirmed) {
+    if (confirmed !== true || this.phase !== 'ready') fail('state');
+    this.assertLive();
+    this.liveInput = true;
+    this.phase = 'capturing';
+    this.startedAt = this.now();
+    this.flushAt = this.startedAt + 10_000;
+    this.source = [];
+    this.index = 0;
+    this.seq = 0;
+    this.pendingBytes = 0;
+    this.fixtureComplete = false;
+  }
+
+  ingestLive(event) {
+    if (!this.liveInput || this.phase !== 'capturing') fail('state');
+    try {
+      this.assertLive();
+      if (!event || typeof event !== 'object' || typeof event.text !== 'string' ||
+          typeof event.eventId !== 'string' || !Number.isSafeInteger(event.seq) ||
+          !Number.isSafeInteger(event.revision)) fail('invalid-input');
+      this.observe(event, this.now());
+    } catch (error) {
+      this.stop(error instanceof CaptureError ? error.code : 'internal');
+      throw error;
+    }
   }
 
   observe(localEvent, observedAt) {
@@ -311,9 +343,9 @@ export class SyntheticCapture {
         else this.tracker.tick();
         if (!this.tracker.active) fail('buffer-limit');
       }
-      this.fixtureComplete = this.index === this.source.length;
+      this.fixtureComplete = !this.liveInput && this.index === this.source.length;
       if (!this.inFlight && this.pending.length && (now >= this.flushAt ||
-          this.pendingBytes >= 48 * 1024 || this.pending.length >= maxBatchEvents || this.index === this.source.length)) {
+          this.pendingBytes >= 48 * 1024 || this.pending.length >= maxBatchEvents || (!this.liveInput && this.index === this.source.length))) {
         this.freezeBatch(context);
       }
       const batch = this.inFlight;
