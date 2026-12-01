@@ -96,3 +96,103 @@ blockquote footer { color: var(--muted); font-size: .85rem; }
 }
 
 .meeting .answer, .meeting .row, .meeting .section { overflow-wrap: anywhere; }
+
+/* The camera canvas is an aspect-fitted 16:9 composition; cqw scales the
+   entire layout, including text, when an OBS source is reduced. */
+.display-page { min-height: 100vh; background: #101b29; color: #fff; }
+.display-page .public-board { box-sizing: border-box; width: 100%; max-width: none; margin: 0; color: #fff; background: #101b29; }
+.public-board * { box-sizing: border-box; }
+.public-board header { display: flex; justify-content: space-between; align-items: center; gap: 1em; border-bottom: .12em solid #6e8498; padding-bottom: .35em; }
+.public-board header span, .board-notice { color: #d2e2ed; }
+.board-notice { margin: .35em 0 .2em; font-size: .72em; }
+.board-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .65em 1.3em; }
+.board-section { min-width: 0; border-bottom: 1px solid #516a7c; }
+.board-section h2, .board-chat h2 { color: #aee5ff; font-size: .85em; line-height: 1.2; margin: .35em 0; }
+.board-section h1 { color: #fff; font-size: 1.4em; line-height: 1.15; margin: .1em 0; }
+.board-section p, .board-section ul, .board-chat p { color: #fff; margin: .25em 0 .55em; line-height: 1.4; }
+.board-section ul { padding-left: 1.1em; }
+.board-section li { margin: .12em 0; }
+.camera-page { display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.display-page .camera-board { width: min(100vw, 177.7778vh); height: min(100vh, 56.25vw); min-height: 0; overflow: hidden; padding: 2.2cqw; container-type: inline-size; }
+/* The root uses viewport units, because its own container units refer to the parent. */
+.camera-board { font-size: min(2.45vw, 4.3555vh); }
+.camera-board.simple { font-size: min(2.9vw, 5.1555vh); }
+.camera-board.dense { font-size: min(2.15vw, 3.8222vh); }
+.camera-board header { font-size: .75em; }
+.shared-page .public-board { padding: 1.5vw 2vw; font-size: min(2vw, 30px); }
+.display-controls { padding: .25rem 1rem; background: #e8eff4; color: #15283a; }
+.display-controls summary { min-height: 36px; cursor: pointer; }
+.display-controls nav { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.display-controls button { min-height: 44px; }
+.display-controls a { color: #123d70; }
+.board-chat { border-top: 1px solid #516a7c; }
+
+/* P15-B: compact operation layout, limited to the synthetic demo. */
+.demo-banner { padding: .3rem max(1rem, calc((100vw - 82rem) / 2)); font-size: .8rem; }
+.demo-banner details { display: inline; margin-left: .7rem; }
+.demo-banner summary { display: inline; min-height: 0; padding: 0; }
+.demo-meeting-header { padding: .55rem 0; }
+.demo-title-line { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .2rem .6rem; }
+.demo-title-line h1 { font-size: 1.25rem; margin: 0; }
+.demo-title-line span { font-size: .9rem; font-weight: 700; }
+.demo-current-topic { margin: .15rem 0; font-size: .9rem; }
+.demo-header-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .35rem; }
+.demo-header-actions button, .demo-menu > summary { min-height: 44px; padding: .45rem .6rem; }
+.demo-menu > summary { display: flex; align-items: center; border: 1px solid #8fa8a4; border-radius: .48rem; background: #fff; color: #192d32; }
+.demo-menu[open] { flex-basis: 100%; }
+.demo-menu-content { display: flex; flex-wrap: wrap; gap: .5rem; padding: .5rem; background: white; border: 1px solid #c9d9d6; }
+.demo-menu-content p { flex-basis: 100%; margin: 0; }
+.demo-menu-content a { display: inline-flex; min-height: 44px; align-items: center; }
+.demo-admin .controls { margin: .3rem 0; }
+.demo-paused { margin: .35rem 0 0; font-size: .85rem; color: #563e1a; }
+.meeting:has(.demo-meeting-header) .section { margin-top: .5rem; padding: .75rem; border-radius: .3rem; }
+.meeting:has(.demo-meeting-header) .row { margin-top: .45rem; padding-top: .45rem; }
+@media (max-width: 899px) {
+  .meeting:has(.demo-meeting-header) { padding-bottom: 4.5rem; }
+  .meeting:has(.demo-meeting-header) .mobile-nav { position: fixed; top: auto; bottom: 0; left: 0; right: 0; padding: .4rem .6rem max(.4rem, env(safe-area-inset-bottom)); border-top: 1px solid #8fa8a4; z-index: 5; }
+  .meeting:has(.demo-meeting-header) .mobile-nav button[aria-current="page"] { background: #105b51; color: #fff; }
+}
+
+/* P15-C: the dashboard is optional; the timeline is a continuous reading area. */
+.demo-dashboard { margin-top: .5rem; padding: .55rem .7rem; background: #fff; border: 1px solid var(--line); }
+.demo-dashboard-heading, .timeline-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem .5rem; }
+.demo-dashboard-heading h2, .timeline-heading h2 { font-size: 1.05rem; margin: 0; }
+.dashboard-switch { display: flex; flex-wrap: wrap; gap: .2rem; }
+.dashboard-switch button { padding: .35rem .5rem; font-size: .86rem; }
+.dashboard-switch button[aria-pressed="true"] { color: #fff; background: #105b51; border-color: #105b51; }
+.dashboard-summary, .dashboard-progress { margin: .3rem 0 0; font-size: .95rem; }
+.dashboard-details { padding-top: .4rem; }
+.dashboard-details p { margin: .2rem 0; }
+.demo-timeline { margin-top: .6rem; padding: .4rem 0; }
+.timeline-heading label { display: flex; align-items: center; gap: .35rem; font-size: .85rem; }
+.timeline-heading select { width: auto; min-height: 44px; padding: .3rem; }
+.timeline-entry { padding: .45rem 0; border-bottom: 1px solid var(--line); }
+.timeline-entry-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: .2rem .5rem; }
+.timeline-entry-heading time, .timeline-entry-heading span { color: #485e62; font-size: .8rem; }
+.timeline-entry-heading h3 { margin: 0; font-size: 1rem; }
+.timeline-entry p { margin: .15rem 0; color: #192d32; }
+.timeline-entry summary, .timeline-captions summary { min-height: 44px; padding: .55rem 0; font-size: .9rem; }
+.timeline-entry details details { padding-left: .5rem; }
+.timeline-facts { padding: .4rem 0; }
+.timeline-facts p { margin: .2rem 0; color: #192d32; }
+.timeline-facts strong { color: #105b51; }
+.timeline-captions { border-top: 1px solid var(--line); }
+
+.demo-progress { width: min(100% - 2rem, 82rem); margin: .4rem auto; padding: .5rem .7rem; border: 1px solid #afc7c0; background: #eaf4ef; }
+.demo-progress p { margin: .1rem 0; font-size: .85rem; }
+.demo-progress-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.demo-progress-actions button { padding: .4rem .6rem; }
+@media (min-width: 900px) { .demo-progress { width: min(100% - 4rem, 82rem); } }
+
+/* The toolbar is outside the camera canvas so it is not part of the source image. */
+.demo-display-toolbar { min-height: 56px; display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; padding: .35rem .6rem; background: #e8eff4; }
+.demo-display-toolbar label { display: flex; align-items: center; gap: .3rem; }
+.demo-display-toolbar select { width: auto; }
+.demo-display-shell.embedded-camera { height: 100vh; display: flex; flex-direction: column; }
+.embedded-camera .camera-page { flex: 1; height: auto; min-height: 0; container-type: size; }
+.embedded-camera .display-page .camera-board { width: min(100cqw, 177.7778cqh); height: auto; aspect-ratio: 16 / 9; }
+.embedded-camera .camera-board { font-size: min(2.45cqw, 4.3555cqh); }
+.embedded-camera .camera-board.simple { font-size: min(2.9cqw, 5.1555cqh); }
+.embedded-camera .camera-board.dense { font-size: min(2.15cqw, 3.8222cqh); }
+.demo-display-shell:not(.embedded-camera) { min-height: 100vh; display: flex; flex-direction: column; }
+.demo-display-shell:not(.embedded-camera) .shared-page { min-height: 0; flex: 1; }
