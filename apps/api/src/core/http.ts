@@ -16,9 +16,10 @@ import type { Ledger, Room, RequestIdentity } from './models';
 import { roomService, schema, roomKeys, ledgerKey, roomKey, notify, stopCapture, invalidateConsent } from './rooms';
 import { emulatorAccount, Refused, reject } from './security';
 import type { VerifyAccount } from './security';
+import type { MeetingPrivateProvider, MeetingSharedProvider } from '@kpn/contracts';
 import type { Store } from './store';
 
-const origin = 'http://127.0.0.1:5173';
+const localOrigin = 'http://127.0.0.1:5173';
 const cookie = 'kpn_local_session';
 const maxBody = 65_536;
 
@@ -74,11 +75,18 @@ function send(response: ServerResponse, status: number, data: object) {
 
 export function coreServer(store: Store, {
   clock = Date.now, account = emulatorAccount, log = safeLog, autoMaintenance = true, privateSaveMs = 300_000,
-  syntheticExtension = false, isolatedRecovery = false
+  syntheticExtension = false, isolatedRecovery = false, providers, webOrigin = localOrigin, secureCookies = false
 }: {
   clock?: Clock; account?: VerifyAccount; log?: SafeLogger; autoMaintenance?: boolean; privateSaveMs?: number;
   syntheticExtension?: boolean; isolatedRecovery?: boolean;
+  providers?: { private: MeetingPrivateProvider; shared: MeetingSharedProvider };
+  webOrigin?: string; secureCookies?: boolean;
 } = {}) {
+  const origin = webOrigin;
+  if (origin !== localOrigin && (!secureCookies || origin !== 'https://kpn-burenai.web.app')) {
+    throw new Error('invalid-web-origin');
+  }
+  const cookieSecurity = secureCookies ? '; Secure' : '';
   const rooms = roomService(store, clock, account, privateSaveMs, syntheticExtension);
   const captions = captionService(store, clock);
   const lifecycle = lifecycleService(store, clock);
@@ -87,9 +95,9 @@ export function coreServer(store: Store, {
   let legacySessionsPending = Boolean(store.listLegacySessions);
   let nextCredentialSweep = -Infinity;
   let credentialsReaped = 0;
-  const privateAi = privateMeetingAi(store, clock);
-  const sharedAi = sharedMeetingAi(store, clock);
-  const minutes = minutesService(store, clock);
+  const privateAi = privateMeetingAi(store, clock, providers?.private);
+  const sharedAi = sharedMeetingAi(store, clock, providers?.shared);
+  const minutes = minutesService(store, clock, providers?.shared);
   let checkedIsolation: Promise<boolean> | undefined;
   function isolated() {
     if (isolatedRecovery) return Promise.resolve(true);
@@ -190,7 +198,7 @@ export function coreServer(store: Store, {
     }
     if (request.method === 'GET' && target === '/api/health') {
       log('health');
-      return { status: 'ok', mode: 'local', ai: 'mock', ...(syntheticExtension && { extension: 'synthetic-p5a' }) };
+      return { status: 'ok', mode: 'local', ai: providers ? 'configured' : 'mock', ...(syntheticExtension && { extension: 'synthetic-p5a' }) };
     }
     if (request.method === 'OPTIONS' && capture && path === target) {
       if (!extensionOrigin || request.headers.cookie !== undefined ||
@@ -250,13 +258,13 @@ export function coreServer(store: Store, {
     }
     if (path === '/api/auth/login' || path === '/api/join') {
       const { credential, csrf, ...result } = path === '/api/join' ? await rooms.join(data) : await rooms.login(data);
-      response.setHeader('Set-Cookie', `${cookie}=${credential}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${path === '/api/join' ? 691200 : 28800}`);
+      response.setHeader('Set-Cookie', `${cookie}=${credential}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${path === '/api/join' ? 691200 : 28800}${cookieSecurity}`);
       return { ...result, csrf };
     }
     const actor = identity(request);
     if (path === '/api/auth/logout') {
       const outcome = await rooms.logout(actor);
-      response.setHeader('Set-Cookie', `${cookie}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0`);
+      response.setHeader('Set-Cookie', `${cookie}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${cookieSecurity}`);
       return outcome;
     }
     if (path === '/api/rooms') return rooms.create(actor, data);
