@@ -110,7 +110,6 @@ export function memoryStore(): Store {
   };
 }
 
-const database = `projects/${local.projectId}/databases/(default)/documents`;
 type FirestoreDocument = { name: string; fields?: { payload?: { stringValue?: string }; sessionDue?: { integerValue?: string }; deletionDue?: { integerValue?: string }; deletedAt?: { integerValue?: string } } };
 function decode(document: FirestoreDocument): unknown {
   const encoded = document.fields?.payload?.stringValue;
@@ -122,21 +121,42 @@ class StorageError extends Error {
   constructor(readonly retryable: boolean) { super('storage-failure'); }
 }
 
-async function rpc(operation: string, body: object, parent = database) {
-  const response = await fetch(`http://${local.firestoreHost}/v1/${parent}:${operation}`, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner' },
-    body: JSON.stringify(body)
-  });
-  if (!response.ok) {
-    const error = await response.json().catch(() => null) as { error?: { status?: string } } | null;
-    throw new StorageError(error?.error?.status === 'ABORTED');
-  }
-  return response.json();
-}
+type FirestoreTransport = (path: string, init: RequestInit) => Promise<Response>;
 
 export function firestoreStore(): Store {
   assertLocalEnvironment(process.env);
+  return makeFirestoreStore(local.projectId, (path, init) => fetch(`http://${local.firestoreHost}/v1/${path}`, {
+    ...init, headers: { ...init.headers, Authorization: 'Bearer owner' }
+  }));
+}
+
+// Cloud access is opt-in; no production credentials are read by the emulator.
+// The caller must obtain a narrowly scoped OAuth token from its runtime identity.
+export function cloudFirestoreStore(options: { projectId: string; accessToken: () => Promise<string>; transport?: typeof fetch }): Store {
+  if (options.projectId !== 'kpn-burenai') throw new Error('invalid-firestore-project');
+  const transport = options.transport ?? fetch;
+  return makeFirestoreStore(options.projectId, async (path, init) => {
+    const token = await options.accessToken();
+    if (!token || /[\r\n]/.test(token)) throw new Error('invalid-firestore-credential');
+    return transport(`https://firestore.googleapis.com/v1/${path}`, {
+      ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` }
+    });
+  });
+}
+
+function makeFirestoreStore(projectId: string, request: FirestoreTransport): Store {
+  const database = `projects/${projectId}/databases/(default)/documents`;
+  async function rpc(operation: string, body: object, parent = database) {
+    const response = await request(`${parent}:${operation}`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => null) as { error?: { status?: string } } | null;
+      throw new StorageError(error?.error?.status === 'ABORTED');
+    }
+    return response.json();
+  }
   function queryFor({ collection, field, op, at }: RetentionQuery) {
     return { from: [{ collectionId: collection }],
       where: { fieldFilter: { field: { fieldPath: field }, op, value: { integerValue: String(at) } } } };
@@ -153,8 +173,8 @@ export function firestoreStore(): Store {
     if (collection === 'sessions') query.append('mask.fieldPaths', 'sessionDue');
     else for (const field of ['deletedAt', 'deletionDue']) query.append('mask.fieldPaths', field);
     if (cursor) query.set('pageToken', cursor);
-    const response = await fetch(`http://${local.firestoreHost}/v1/${database}/${collection}?${query}`, {
-      redirect: 'error', signal: AbortSignal.timeout(5000), headers: { Authorization: 'Bearer owner' }
+    const response = await request(`${database}/${collection}?${query}`, {
+      redirect: 'error', signal: AbortSignal.timeout(5000)
     });
     if (!response.ok) throw new StorageError(false);
     const page = await response.json() as { documents?: FirestoreDocument[]; nextPageToken?: string };

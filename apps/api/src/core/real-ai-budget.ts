@@ -10,10 +10,10 @@ export function realAiBudget(store: Store, month: string, limit: number): RealAi
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !validAmount(limit) || limit > 500_000_000) {
     throw new Error('invalid-budget-configuration');
   }
-  const totalKey = `realAiBudget/${month}`;
+  const totalKey = `realaibudget/${month}`;
   const key = (id: string) => {
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error('invalid-reservation');
-    return `realAiReservations/${month}_${id}`;
+    if (!/^[A-Za-z0-9_-]{1,120}$/.test(id)) throw new Error('invalid-reservation');
+    return `realaireservations/${month}_${id}`;
   };
   function checked(value: unknown): Total {
     const total = (value ?? { limit, held: 0, spent: 0 }) as Total;
