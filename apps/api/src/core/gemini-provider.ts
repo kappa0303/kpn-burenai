@@ -87,5 +87,5 @@ export function geminiProviders(config: Config): { shared: MeetingSharedProvider
     finally { await config.budget.settle(raw.reservationId, outcome); }
     return result;
   }
-  return { shared: { generateShared: generate }, private: { generatePrivate: generate } };
+  return { shared: { kind: 'real', generateShared: generate }, private: { generatePrivate: generate } };
 }

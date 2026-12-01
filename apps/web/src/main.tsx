@@ -75,8 +75,8 @@ function Entrance({ open }: { open: (session: Session, agenda?: string[]) => voi
               else setCsrf(result.csrf);
             });
           }}>
-            <label>合成アカウント<input type="email" name="email" required autoComplete="off" placeholder="host@example.invalid" /></label>
-            <label>合成パスワード<input type="password" name="password" required autoComplete="off" /></label>
+            <label>アカウント<input type="email" name="email" required autoComplete="off" placeholder="name@example.com" /></label>
+            <label>パスワード<input type="password" name="password" required autoComplete="off" /></label>
             <button disabled={busy} className="primary">ログイン</button>
           </form>
         </> : <>
@@ -138,7 +138,7 @@ function Entrance({ open }: { open: (session: Session, agenda?: string[]) => voi
         {roomInput}
         <label>参加コード<input required name="code" autoComplete="off" maxLength={128} /></label>
         <label>表示名<input required name="name" maxLength={85} /></label>
-        <p>指定担当者が字幕を取得します。発言は会議支援や議事録の根拠に使われ、共有データは終了から最大7日間保存されます。この開発版でAIは合成表示です。</p>
+        <p>指定担当者が字幕を取得します。発言は会議支援や議事録の根拠に使われ、共有データは終了から最大7日間保存されます。AIの回答は誤りを含む場合があるため確認してください。</p>
         <label className="check"><input type="checkbox" required name="consent" />説明を確認し、参加に同意します</label>
         <button className="primary" disabled={busy}>参加を申請</button>
       </form>

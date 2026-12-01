@@ -36,7 +36,7 @@ function Evidence({ answer, adapter, scope }: { answer: Answer; adapter: Meeting
   return evidenceId && <details onToggle={event => {
     setSource(undefined);
     setExpanded(event.currentTarget.open);
-  }}><summary>根拠となる発言（合成）</summary>
+  }}><summary>{adapter.mode === 'mock' ? '根拠となる発言（合成）' : '根拠となる発言'}</summary>
     {source?.id === evidenceId ? source.value
       ? <blockquote>{source.value.excerpt}<footer>{source.value.speaker} · 観測 {source.value.at}</footer></blockquote>
       : <p>この根拠は要再確認です。</p> : <p>根拠を確認中です。</p>}
@@ -45,7 +45,7 @@ function Evidence({ answer, adapter, scope }: { answer: Answer; adapter: Meeting
 
 function AnswerView({ answer, adapter, scope }: { answer: Answer; adapter: MeetingAi; scope: 'meeting' | 'private' | 'shared' }) {
   return <div className="answer">
-    <small>{aiLabel[answer.state]} · AI Mock</small>
+    <small>{aiLabel[answer.state]} · {adapter.mode === 'mock' ? 'AI Mock' : 'AI'}</small>
     {answer.scopeNote && <p>{answer.scopeNote}</p>}
     {answer.conclusion && <p><strong>{answer.conclusion}</strong></p>}
     {answer.detail && <details><summary>回答の詳細</summary><p>{answer.detail}</p></details>}
@@ -534,7 +534,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
     </header> : <header className="meeting-header">
       <p className="eyebrow">会議支援 / 開発版</p>
       <h1>{summary.title}</h1>
-      <p>{adapter.mode === "connected" ? "サーバーのMock AI Providerを使用しています。" : "画面内Mockデモ"}</p>
+      <p>{adapter.mode === "connected" ? "サーバーのAI機能を使用します。回答を確認してください。" : "画面内Mockデモ"}</p>
       {aiStopped && <p className="callout" role="status">予算によるAI利用制限</p>}
       <div className="statuses">
         <span><b>会議</b> {stateLabels[summary.state]}</span>
@@ -552,14 +552,14 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
       <div className={tab === '会議' ? 'meeting-pane mobile-active' : 'meeting-pane'} data-panel="会議">
         {endedAt != null ? <MinutesView adapter={adapter} endedAt={endedAt} canEdit={!demoMode && status.participation === "host"} connected={connected} cursor={summary.cursor} readOnly={demoMode} /> : <>
           {!demoMode && <section className="section overview">
-            <p className="eyebrow">現在の話題 <small>Mock</small></p>
+            <p className="eyebrow">現在の話題 {demoMode && <small>Mock</small>}</p>
             <h2 tabIndex={-1}>{topic?.title ?? '話題を準備中'}</h2>
             <p>{topic?.summary}</p>
             {coverage && <p role="status">{coverageLabel[coverageReason ?? coverage.reason]}
               {coverage.pending.count > 0 && ` · 未反映 ${coverage.pending.count} 件`}
               {coverage.lastProcessed && ` · 反映済みの最終発言 ${clock(Date.parse(coverage.lastProcessed))}`}
             </p>}
-            {topic && <small>AI要約（合成） · 更新 {clock(topic.updatedAt)}</small>}
+            {topic && <small>AI要約{demoMode ? '（合成）' : ''} · 更新 {clock(topic.updatedAt)}</small>}
             <div className="meeting-links"><a href="#agenda">アジェンダ</a><a href="#timeline">タイムライン</a></div>
             <div className="counts"><span>決定事項 <strong>{timeline?.decision ? 1 : 0}</strong> 件</span><span>未解決事項 <strong>{timeline?.issue ? 1 : 0}</strong> 件</span></div>
           </section>}
@@ -584,13 +584,13 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
           </div>}
         </section>}
         {demoMode && <section className="demo-timeline" id="timeline" aria-label="タイムライン">
-          <div className="timeline-heading"><h2>タイムライン <small>Mock</small></h2><label>順序 <select aria-label="タイムラインの順序" value={timelineOrder} onChange={event => setTimelineOrder(event.target.value as 'newest' | 'oldest')}><option value="newest">最新順</option><option value="oldest">時系列順</option></select></label></div>
+          <div className="timeline-heading"><h2>タイムライン {demoMode && <small>Mock</small>}</h2><label>順序 <select aria-label="タイムラインの順序" value={timelineOrder} onChange={event => setTimelineOrder(event.target.value as 'newest' | 'oldest')}><option value="newest">最新順</option><option value="oldest">時系列順</option></select></label></div>
           {timelineError && <p role="status">{timelineError}</p>}
           {!timeline?.topics.length && <p>表示できる話題はありません。</p>}
           {[...(timeline?.topics ?? [])].sort((a, b) => timelineOrder === 'newest' ? b.updatedAt - a.updatedAt : a.updatedAt - b.updatedAt).map(item => <article className="timeline-entry" data-topic-id={item.id} key={item.id}>
             <div className="timeline-entry-heading"><time dateTime={new Date(item.updatedAt).toISOString()}>{clock(item.updatedAt)}</time><h3>{item.title}</h3><span>{item.id === timeline?.current ? '現在の話題' : '過去の話題'}</span></div>
             <p>{item.summary}</p>
-            <details><summary>詳細・根拠</summary><p>{item.confirmed ? '合成データ上で人が確認済み' : 'AI生成・確認待ち'} · 第{item.version}版{item.corrected && ' · 訂正あり・差分を再確認'}</p><Evidence answer={{ state: 'ready', evidenceId: item.evidenceId }} adapter={adapter} scope="meeting" /></details>
+            <details><summary>詳細・根拠</summary><p>{item.confirmed ? (demoMode ? '合成データ上で人が確認済み' : '人が確認済み') : 'AI生成・確認待ち'} · 第{item.version}版{item.corrected && ' · 訂正あり・差分を再確認'}</p><Evidence answer={{ state: 'ready', evidenceId: item.evidenceId }} adapter={adapter} scope="meeting" /></details>
           </article>)}
           {timeline && <div className="timeline-facts" aria-label="会議全体の事項">
             {timeline.decision && <p><strong>決定事項（人が確認）</strong> {timeline.decision}</p>}
@@ -616,19 +616,19 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
         </section> : null}
         {agendaError && <p role="status">{agendaError}</p>}
         {!demoMode && <section className="section" id="timeline">
-          <h2>タイムライン <small>Mock</small></h2>
+          <h2>タイムライン {demoMode && <small>Mock</small>}</h2>
           <p>現在の話題は会議画面の先頭で更新します。</p>
           {timelineError && <p role="status">{timelineError}</p>}
           {timeline && <dl className="facts"><div><dt>決定事項（人が確認）</dt><dd>{timeline.decision}</dd></div>
             <div><dt>保留候補</dt><dd>{timeline.deferred}</dd></div>
             <div><dt>未解決候補</dt><dd>{timeline.issue}</dd></div>
             <div><dt>タスク候補</dt><dd>{timeline.task}</dd></div></dl>}
-          {working(support?.answer.state) && <p role="status">AI処理中（支援・Mock）</p>}
+          {working(support?.answer.state) && <p role="status">AI処理中（支援）</p>}
           {timeline?.topics.map(item => <article className="row" key={item.id}>
             <small>{item.id === timeline.current ? '現在議論中' : '過去の話題'} · {clock(item.updatedAt)} · 第{item.version}版</small>
             <h3>{item.title}</h3>
             <p>{item.summary}</p>
-            <p>{item.confirmed ? '合成データ上で人が確認済み' : 'AI生成・確認待ち'}{item.corrected && ' · 訂正あり・差分を再確認'}</p>
+            <p>{item.confirmed ? (demoMode ? '合成データ上で人が確認済み' : '人が確認済み') : 'AI生成・確認待ち'}{item.corrected && ' · 訂正あり・差分を再確認'}</p>
             <Evidence answer={{ state: 'ready', evidenceId: item.evidenceId }} adapter={adapter} scope="meeting" />
           </article>)}
           <details className="row">
@@ -649,7 +649,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
         {!enabled && <p className="callout" role="status">AI利用停止中。会議状態・同意・接続をご確認ください。</p>}
         <section className="section panel" data-mobile={tab === '支援'} data-desktop={desktopTab === '支援'}
           data-panel="支援">
-          <h2 tabIndex={-1}>会議支援 <small>Mock</small></h2>
+          <h2 tabIndex={-1}>会議支援 {demoMode && <small>Mock</small>}</h2>
           <p>回答は押した本人に表示します。</p>
           {features(priority)}
           <details><summary>その他の支援（6）</summary>
@@ -673,7 +673,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
         </section>
         <section className="section panel" data-mobile={tab === '個人'} data-desktop={desktopTab === '個人'}
           data-panel="個人">
-          <h2 tabIndex={-1}>個人チャット <small>Mock</small></h2>
+          <h2 tabIndex={-1}>個人チャット {demoMode && <small>Mock</small>}</h2>
           <p className="scope private">本人のみ · 主催者にも非公開</p>
           <p>履歴はこの画面のメモリにだけ残ります。再読み込みや端末変更で消えます。</p>
           {privateEntries.map(entry => <article key={entry.id} className="row">
@@ -708,7 +708,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
         </section>
         <section className="section panel" data-mobile={tab === '共有'} data-desktop={desktopTab === '共有'}
           data-panel="共有">
-          <h2 tabIndex={-1}>共有チャット <small>Mock</small></h2>
+          <h2 tabIndex={-1}>共有チャット {demoMode && <small>Mock</small>}</h2>
           <p className="scope public">公開範囲{"　"}会議参加者全員</p>
           {posts.map(post => <article className="row" key={post.id}>
             <small>{post.author} · {post.needsReview ? "根拠を再確認" : aiLabel[post.state]}</small><p>{post.text}</p>

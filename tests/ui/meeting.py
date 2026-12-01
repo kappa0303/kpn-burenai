@@ -22,8 +22,8 @@ def open_controls(page):
 
 def create_room(page, title):
     page.goto(BASE_URL)
-    page.get_by_label("合成アカウント").fill(HOST)
-    page.get_by_label("合成パスワード").fill(PASSWORD)
+    page.get_by_label("アカウント").fill(HOST)
+    page.get_by_label("パスワード").fill(PASSWORD)
     button(page, "ログイン").click()
     page.get_by_label("会議名", exact=True).fill(title)
     page.get_by_label("事前議題", exact=False).fill("会場\n参加費")
@@ -123,11 +123,11 @@ def main():
         support = button(guest, "支援")
         support.focus()
         guest.keyboard.press("Enter")
-        expect(guest.get_by_role("heading", name="会議支援 Mock")).to_be_focused()
+        expect(guest.get_by_role("heading", name="会議支援")).to_be_focused()
         guest.get_by_text("その他の支援（6）", exact=True).click()
         expect(guest.locator(".panel[data-panel='支援'] .feature-grid button")).to_have_count(10)
         button(guest, "ここまでの整理").click()
-        expect(guest.get_by_text("根拠不足 · AI Mock", exact=True)).to_be_visible()
+        expect(guest.get_by_text("根拠不足 · AI", exact=True)).to_be_visible()
         expect(guest.get_by_text("確認済みの根拠に基づく限定的な回答です。")).to_be_visible()
         assert any(url.endswith("/support") for url, _ in requests)
 
@@ -151,7 +151,7 @@ def main():
         guest.get_by_label("公開される本文").fill("選択した合成本文だけ")
         button(guest, "確認して実行").click()
         expect(guest.get_by_text("選択した合成本文だけ", exact=True)).to_be_visible()
-        expect(guest.locator(".panel[data-panel='共有']").get_by_text("根拠となる発言（合成）")).to_have_count(0)
+        expect(guest.locator(".panel[data-panel='共有']").get_by_text("根拠となる発言")).to_have_count(0)
 
         button(host, "共有").click()
         expect(host.get_by_text("選択した合成本文だけ", exact=True)).to_be_visible()
@@ -262,8 +262,8 @@ def main():
         operator = browser.new_context(viewport={"width": 390, "height": 844}).new_page()
         operator.on("pageerror", lambda error: errors.append(type(error).__name__))
         operator.goto(BASE_URL)
-        operator.get_by_label("合成アカウント").fill("operator@example.invalid")
-        operator.get_by_label("合成パスワード").fill(PASSWORD)
+        operator.get_by_label("アカウント").fill("operator@example.invalid")
+        operator.get_by_label("パスワード").fill(PASSWORD)
         with operator.expect_response(lambda response: response.url.endswith("/api/auth/login")) as login:
             button(operator, "ログイン").click()
         csrf = login.value.json()["csrf"]

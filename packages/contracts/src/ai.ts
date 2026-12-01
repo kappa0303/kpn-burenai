@@ -96,6 +96,7 @@ export type MeetingPrivateRequest = z.infer<typeof meetingPrivateRequest>;
 export type MeetingAiResult = z.infer<typeof meetingAiResult>;
 export type MeetingCandidate = z.infer<typeof meetingCandidate>;
 export interface MeetingSharedProvider {
+  readonly kind?: 'real' | 'mock';
   generateShared(input: MeetingSharedRequest, signal: AbortSignal, revalidate?: () => Promise<void>): Promise<unknown>;
 }
 export interface MeetingPrivateProvider {

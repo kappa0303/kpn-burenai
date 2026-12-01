@@ -256,7 +256,7 @@ def main():
             button(guest, "支援").click()
             support = guest.locator(".panel[data-panel='支援']")
             button(support, "ここまでの整理").click()
-            expect(support.get_by_text("AI Mock", exact=False).first).to_be_visible()
+            expect(support.get_by_text("AI", exact=False).first).to_be_visible()
 
             expect(guest.locator("#timeline article").first).to_be_visible(timeout=95_000)
             wait_for_diagnostic(ext, "rotations", 1, 45)
