@@ -208,9 +208,9 @@ function MinutesView({ adapter, endedAt, canEdit, connected, cursor, readOnly = 
   </section>;
 }
 
-export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi, demoMode = false, elapsedSeconds = 0, onDemoModeChange, onPublicAgendaChange }: {
+export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi, demoMode = false, elapsedSeconds = 0, onDemoModeChange, onPublicAgendaChange, demoSession }: {
   room: ReturnType<typeof useRoom>; agendaSeed: string[]; displayName?: string;
-  createAdapter?: (agenda: string[]) => MeetingAi; demoMode?: boolean; elapsedSeconds?: number; onDemoModeChange?: (mode: 'shared' | 'camera') => void; onPublicAgendaChange?: (items: string[]) => void;
+  createAdapter?: (agenda: string[]) => MeetingAi; demoMode?: boolean; elapsedSeconds?: number; onDemoModeChange?: (mode: 'shared' | 'camera') => void; onPublicAgendaChange?: (items: string[]) => void; demoSession?: string;
 }) {
   const { status, projection } = room;
   const [adapter] = useState(() => createAdapter(agendaSeed));
@@ -482,13 +482,13 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
           <button type="button" disabled={room.busy || !connected} onClick={() => setConfirmEnd(true)}>終了</button>
         </>}
         <details className="demo-menu"><summary>表示モード</summary><div className="demo-menu-content">
-          <p>操作モードを表示中。同一タブの表示は会議の合成データを反映します。別タブは固定表示で同期しません。</p>
+          <p>操作モードを表示中。同一タブの表示は会議の合成データを反映します。別タブは同一ブラウザ内で合成情報を同期します。</p>
           <button type="button" onClick={() => onDemoModeChange?.('shared')}>このタブで共有表示</button>
           <button type="button" onClick={() => onDemoModeChange?.('camera')}>このタブでカメラ表示</button>
-          <a href="?view=shared" target="_blank" rel="noreferrer">共有表示</a>
-          <a href="?view=camera&amp;density=simple" target="_blank" rel="noreferrer">カメラ · 簡潔</a>
-          <a href="?view=camera" target="_blank" rel="noreferrer">カメラ · 標準</a>
-          <a href="?view=camera&amp;density=dense" target="_blank" rel="noreferrer">カメラ · 高密度</a>
+          <a href={`?view=shared&session=${demoSession ?? ""}`} target="_blank" rel="noreferrer">共有表示（別タブ）</a>
+          <a href={`?view=camera&density=simple&session=${demoSession ?? ""}`} target="_blank" rel="noreferrer">カメラ · 簡潔</a>
+          <a href={`?view=camera&session=${demoSession ?? ""}`} target="_blank" rel="noreferrer">カメラ · 標準</a>
+          <a href={`?view=camera&density=dense&session=${demoSession ?? ""}`} target="_blank" rel="noreferrer">カメラ · 高密度</a>
         </div></details>
         <details className="demo-menu demo-admin"><summary>{status.participation === 'host' ? '管理・同意' : '同意・退出'}</summary>
           <RoomControls key={summary.consentVersion} room={room} status={status} summary={summary} readOnly />

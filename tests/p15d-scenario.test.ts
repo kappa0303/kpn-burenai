@@ -65,3 +65,20 @@ test('public agenda projection omits unknown titles and private agenda fields', 
   ]);
   assert.deepEqual(result, ['議論中 · 会場を決める']);
 });
+
+test('sync protocol accepts only bounded synthetic values and isolates sessions', async () => {
+  const { encodeAgenda, parseSnapshot, snapshotBoard, validControl } = await import('../apps/web/src/demo-sync');
+  const session = '12345678-1234-4123-8123-123456789abc';
+  const message = { kind: 'snapshot', session, sequence: 4, stage: 3, state: 'active',
+    agenda: encodeAgenda(['議論中 · 会場を決める', '結論確定 · 会場を決める', '秘密 · 管理情報']), updatedAt: Date.now() };
+  assert.deepEqual(message.agenda, [3]);
+  const valid = parseSnapshot(message, session);
+  assert.ok(valid);
+  assert.deepEqual(snapshotBoard(valid).agenda, ['結論確定 · 会場を決める']);
+  assert.equal(parseSnapshot({ ...message, privateChat: 'private' }, session), undefined);
+  assert.equal(parseSnapshot({ ...message, agenda: [0, 1] }, session), undefined);
+  assert.equal(parseSnapshot({ ...message, agenda: [100] }, session), undefined);
+  assert.equal(parseSnapshot({ ...message, updatedAt: Infinity }, session), undefined);
+  assert.equal(parseSnapshot(message, '87654321-4321-4321-8321-cba987654321'), undefined);
+  assert.equal(validControl({ kind: 'request', session, action: 'end' }, session, 'request'), false);
+});

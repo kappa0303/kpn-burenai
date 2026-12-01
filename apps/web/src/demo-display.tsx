@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { channelName, parseSnapshot, snapshotBoard, validControl, validSession } from './demo-sync';
 
-// This fixed projection is the entire input to the display. It cannot receive room,
-// chat, invitation or AI state from the operation screen.
+// The display accepts only an explicitly constructed public projection.
+// It never receives room, chat, invitation or AI state.
 export type PublicBoard = {
   topic: string; summary: string; updated: string; state: string;
   agenda: string[]; timeline: string[]; decisions: string[]; issues: string[]; todos: string[];
@@ -23,7 +24,33 @@ export function DemoDisplay({ camera, publicBoard, density, embedded = false }: 
 }) {
   const queryDensity = new URLSearchParams(location.search).get('density');
   const level: Density = density ?? (queryDensity === 'simple' || queryDensity === 'dense' ? queryDensity : 'standard');
-  const currentBoard = publicBoard ?? board;
+  const session = new URLSearchParams(location.search).get('session');
+  const [remoteBoard, setRemoteBoard] = useState<PublicBoard>();
+  const [linkStatus, setLinkStatus] = useState<'waiting' | 'connected' | 'disconnected'>(session ? 'waiting' : 'disconnected');
+  const lastSequence = useRef(-1);
+  useEffect(() => {
+    if (embedded || !session || !validSession(session) || typeof BroadcastChannel === 'undefined') return;
+    let bus: BroadcastChannel;
+    try { bus = new BroadcastChannel(channelName(session)); }
+    catch { return; }
+    let lastSeen = 0;
+    bus.onmessage = event => {
+      if (validControl(event.data, session, 'bye')) { setRemoteBoard(undefined); setLinkStatus('disconnected'); lastSeen = 0; return; }
+      const snapshot = parseSnapshot(event.data, session);
+      if (!snapshot || snapshot.sequence <= lastSequence.current) return;
+      lastSequence.current = snapshot.sequence;
+      lastSeen = Date.now();
+      setRemoteBoard(snapshotBoard(snapshot)); setLinkStatus('connected');
+    };
+    bus.postMessage({ kind: 'request', session });
+    const timer = window.setInterval(() => {
+      if (lastSeen && Date.now() - lastSeen > 15000) { setRemoteBoard(undefined); setLinkStatus('disconnected'); lastSeen = 0; }
+      if (!lastSeen) bus.postMessage({ kind: 'request', session });
+    }, 2000);
+    return () => { window.clearInterval(timer); bus.close(); };
+  }, [embedded, session]);
+  const disconnectedBoard: PublicBoard = { topic: '未接続', summary: '操作タブの接続を待っています。', updated: '—', state: '未接続', agenda: [], timeline: [], decisions: [], issues: [], todos: [], confirmedPosts: [] };
+  const currentBoard = publicBoard ?? (session ? remoteBoard ?? disconnectedBoard : board);
   const [showChat, setShowChat] = useState(false);
   const [fullscreenError, setFullscreenError] = useState('');
   const count = camera ? (level === 'simple' ? 1 : level === 'dense' ? 3 : 2) : 3;
@@ -39,12 +66,12 @@ export function DemoDisplay({ camera, publicBoard, density, embedded = false }: 
     {!camera && <details className="display-controls"><summary>共有表示の操作</summary><nav aria-label="共有表示の操作">
       <button type="button" onClick={() => void fullscreen()}>全画面切替</button>
       <button type="button" aria-pressed={showChat} onClick={() => setShowChat(value => !value)}>{showChat ? '共有チャットを隠す' : '共有チャットを表示'}</button>
-      <a href="?view=shared" target="_blank" rel="noreferrer">別タブで開く</a>
+      <a href={session && validSession(session) ? `?view=shared&session=${session}` : "?view=shared"} target="_blank" rel="noreferrer">別タブで開く</a>
       {!embedded && <a href="./">操作画面へ</a>}<span role="status">{fullscreenError}</span>
     </nav></details>}
     <main className={`public-board ${camera ? 'camera-board' : 'shared-board'} ${level}`} aria-label={camera ? `仮想カメラ表示 ${densityLabels[level]}` : '共有表示'}>
       <header><strong>会議支援 / 架空の交流会</strong><span>{currentBoard.state} · 更新 {currentBoard.updated}</span></header>
-      <p className="board-notice">{embedded ? '同一タブの合成会議 · 別タブとは同期しません' : '固定合成データの表示例 · 他タブ・端末とは同期しません'}{camera && ` · ${densityLabels[level]}`}</p>
+      <p className="board-notice">{embedded ? '同一タブの合成会議 · 別端末とは同期しません' : session ? (linkStatus === 'connected' ? '同一ブラウザの合成会議と接続中' : '未接続 · 操作タブから開き直してください') : '固定合成データの表示例 · 他タブ・端末とは同期しません'}{camera && ` · ${densityLabels[level]}`}</p>
       <div className="board-grid">
         <section className="board-section board-topic"><h2>現在の話題</h2><h1>{currentBoard.topic}</h1><p>{currentBoard.summary}</p></section>
         {list('アジェンダ', currentBoard.agenda)}{list('直近のタイムライン', currentBoard.timeline)}

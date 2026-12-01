@@ -4,6 +4,8 @@ import { createPortal } from 'react-dom';
 import type { CaptionEvent } from '@kpn/contracts';
 import { createScenarioAdapter } from './demo-adapter';
 import { publicScenario, scenario } from './demo-scenario';
+import { channelName, encodeAgenda, parseSnapshot, validControl } from './demo-sync';
+import type { WireSnapshot } from './demo-sync';
 import { Meeting } from './meeting';
 import { DemoDisplay } from './demo-display';
 import type { Density, PublicBoard } from './demo-display';
@@ -35,6 +37,10 @@ const initialSummary: Summary = {
 function Demo({ reset }: { reset: () => void }) {
   const [state, setState] = useState<DemoState>({ summary: initialSummary, notice: '', stage: 0 });
   const [auto, setAuto] = useState(true);
+  const [session] = useState(() => crypto.randomUUID());
+  const channel = useRef<BroadcastChannel | undefined>(undefined);
+  const sequence = useRef(0);
+  const payload = useRef<{ stage: number; state: WireSnapshot['state']; agenda: number[]; updatedAt: number } | undefined>(undefined);
   const [mode, setMode] = useState<'operation' | 'shared' | 'camera'>('operation');
   const [density, setDensity] = useState<Density>('standard');
   const [agendaProjection, setAgendaProjection] = useState<string[]>([]);
@@ -43,7 +49,7 @@ function Demo({ reset }: { reset: () => void }) {
   const stageRef = useRef(0);
   stageRef.current = state.stage;
   const { summary } = state;
-  useEffect(() => { setUpdatedAt(Date.now()); }, [state.stage, summary.state, agendaProjection]);
+  useEffect(() => { setUpdatedAt(Date.now()); }, [state.stage, summary.state, summary.allConsented, summary.explained, agendaProjection]);
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
     if (summary.state !== 'active') return;
@@ -89,7 +95,7 @@ function Demo({ reset }: { reset: () => void }) {
         } else if (action === 'delete') {
           next = { ...previous, state: 'quarantined', capturing: false, version: previous.version + 1 };
         }
-        return { ...current, summary: next, notice: `${action}：このブラウザ内だけで模擬しました。データは送信していません。` };
+        return { ...current, summary: next, notice: `${action}：このブラウザ内で模擬しました。外部には送信していません。` };
       });
       return true;
     },
@@ -115,6 +121,32 @@ function Demo({ reset }: { reset: () => void }) {
   }
 
   const publicState = summary.state === 'quarantined' ? 'ended' : summary.state;
+  const syncState = publicState === 'active' && (!summary.allConsented || !summary.explained) ? 'paused' : publicState;
+  payload.current = summary.state === 'quarantined' ? undefined : { stage: state.stage, state: syncState, agenda: encodeAgenda(agendaProjection), updatedAt };
+  const sendSnapshot = useCallback(() => {
+    if (!payload.current || !channel.current) return;
+    const candidate = { kind: 'snapshot', session, sequence: ++sequence.current, ...payload.current };
+    const safe = parseSnapshot(candidate, session);
+    if (safe) channel.current.postMessage(safe);
+  }, [session]);
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    let bus: BroadcastChannel;
+    try { bus = new BroadcastChannel(channelName(session)); }
+    catch { return; }
+    channel.current = bus;
+    bus.onmessage = event => { if (validControl(event.data, session, 'request')) sendSnapshot(); };
+    const timer = window.setInterval(sendSnapshot, 2000);
+    const bye = () => bus.postMessage({ kind: 'bye', session });
+    window.addEventListener('pagehide', bye);
+    window.addEventListener('pageshow', sendSnapshot);
+    sendSnapshot();
+    return () => { window.clearInterval(timer); window.removeEventListener('pagehide', bye); window.removeEventListener('pageshow', sendSnapshot); bye(); bus.close(); channel.current = undefined; };
+  }, [session, sendSnapshot]);
+  useEffect(() => {
+    if (summary.state === 'quarantined') channel.current?.postMessage({ kind: 'bye', session });
+    else sendSnapshot();
+  }, [state.stage, summary.state, summary.allConsented, summary.explained, agendaProjection, updatedAt, session, sendSnapshot]);
   const projection = publicScenario(state.stage, publicState);
   const stateLabel = { prepared: '準備中', active: '会議中', paused: '一時停止中', ended: '終了', quarantined: '利用停止' };
   const publicBoard: PublicBoard = {
@@ -127,7 +159,7 @@ function Demo({ reset }: { reset: () => void }) {
     <aside className="demo-banner" aria-label="デモの制約">
       <strong>固定合成データ · Mock AI</strong>
       <details><summary>デモの制約と安全上の案内</summary>
-        <p>このタブ内だけの模擬です。通信・認証・保存・Meet接続はありません。実際の会議情報を入力しないでください。</p>
+        <p>固定合成データの模擬です。同じブラウザの別タブへ公開用情報だけを送ります。認証・保存・Meet接続はありません。実際の会議情報を入力しないでください。</p>
         <p>複数端末同期、実会議・字幕入力、認証、同意証跡、永続保存、資料アップロード、AIサービス、本番DB、実際の権限・削除保証は未対応です。</p>
       </details>
     </aside>
@@ -141,7 +173,7 @@ function Demo({ reset }: { reset: () => void }) {
         <button type="button" onClick={() => { if (window.confirm('合成デモをリセットしますか？このタブのチャットや操作内容は消えます。')) reset(); }}>デモをリセット</button>
       </div>
     </section>
-    <Meeting room={room} agendaSeed={['会場を決める', '参加費を決める']} displayName="合成話者A" createAdapter={createAdapter} demoMode elapsedSeconds={elapsed} onDemoModeChange={setMode} onPublicAgendaChange={setAgendaProjection} />
+    <Meeting room={room} agendaSeed={['会場を決める', '参加費を決める']} displayName="合成話者A" createAdapter={createAdapter} demoMode elapsedSeconds={elapsed} onDemoModeChange={setMode} onPublicAgendaChange={setAgendaProjection} demoSession={session} />
   </>;
   return <>
     {mode === 'operation' ? <div key="operation" ref={host => { if (host && operationNode.parentNode !== host) host.appendChild(operationNode); }} /> :
