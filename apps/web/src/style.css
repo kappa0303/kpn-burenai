@@ -152,3 +152,28 @@ blockquote footer { color: var(--muted); font-size: .85rem; }
   .meeting:has(.demo-meeting-header) .mobile-nav { position: fixed; top: auto; bottom: 0; left: 0; right: 0; padding: .4rem .6rem max(.4rem, env(safe-area-inset-bottom)); border-top: 1px solid #8fa8a4; z-index: 5; }
   .meeting:has(.demo-meeting-header) .mobile-nav button[aria-current="page"] { background: #105b51; color: #fff; }
 }
+
+/* P15-C: the dashboard is optional; the timeline is a continuous reading area. */
+.demo-dashboard { margin-top: .5rem; padding: .55rem .7rem; background: #fff; border: 1px solid var(--line); }
+.demo-dashboard-heading, .timeline-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem .5rem; }
+.demo-dashboard-heading h2, .timeline-heading h2 { font-size: 1.05rem; margin: 0; }
+.dashboard-switch { display: flex; flex-wrap: wrap; gap: .2rem; }
+.dashboard-switch button { padding: .35rem .5rem; font-size: .86rem; }
+.dashboard-switch button[aria-pressed="true"] { color: #fff; background: #105b51; border-color: #105b51; }
+.dashboard-summary, .dashboard-progress { margin: .3rem 0 0; font-size: .95rem; }
+.dashboard-details { padding-top: .4rem; }
+.dashboard-details p { margin: .2rem 0; }
+.demo-timeline { margin-top: .6rem; padding: .4rem 0; }
+.timeline-heading label { display: flex; align-items: center; gap: .35rem; font-size: .85rem; }
+.timeline-heading select { width: auto; min-height: 44px; padding: .3rem; }
+.timeline-entry { padding: .45rem 0; border-bottom: 1px solid var(--line); }
+.timeline-entry-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: .2rem .5rem; }
+.timeline-entry-heading time, .timeline-entry-heading span { color: #485e62; font-size: .8rem; }
+.timeline-entry-heading h3 { margin: 0; font-size: 1rem; }
+.timeline-entry p { margin: .15rem 0; color: #192d32; }
+.timeline-entry summary, .timeline-captions summary { min-height: 44px; padding: .55rem 0; font-size: .9rem; }
+.timeline-entry details details { padding-left: .5rem; }
+.timeline-facts { padding: .4rem 0; }
+.timeline-facts p { margin: .2rem 0; color: #192d32; }
+.timeline-facts strong { color: #105b51; }
+.timeline-captions { border-top: 1px solid var(--line); }
