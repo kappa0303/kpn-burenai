@@ -12,7 +12,7 @@ test('API private AI dispatch uses reserved provider and keeps private question 
   await f.operate(f.host, 'approve', { memberId: member.memberId });
   await f.prepare('start', [member]);
   const payloads: string[] = [];
-  const providers = geminiProviders({ apiKey: 'synthetic-only', model: 'gemini-2.5-flash-lite', clock: f.clock,
+  const providers = geminiProviders({ apiKey: 'synthetic-only', clock: f.clock,
     budget: realAiBudget(f.store, '2026-12', 10000), maximumMicros: 5000, maxInputTokens: 1000,
     maxOutputTokens: 100, inputMicrosPerToken: 1, outputMicrosPerToken: 2,
     async transport(url, init) {

@@ -138,7 +138,7 @@ function Entrance({ open }: { open: (session: Session, agenda?: string[]) => voi
         {roomInput}
         <label>参加コード<input required name="code" autoComplete="off" maxLength={128} /></label>
         <label>表示名<input required name="name" maxLength={85} /></label>
-        <p>指定担当者が字幕を取得します。発言は会議支援や議事録の根拠に使われ、共有データは終了から最大7日間保存されます。AIを使用する場合は字幕や質問が外部に送信されます。事業者側の保持条件と回答内容を確認してください。</p>
+        <p>指定担当者が字幕を取得し、会議支援や議事録に使います。本システムが管理する共有データと派生データは会議終了から最大7日で削除します。AI利用時は字幕や質問をGoogleの有料Gemini APIへ送信します。Googleは安全対策や法的対応のため入力・回答を一定期間記録し、国外で処理・保存する場合があります。事業者内部の記録はGoogleの規約に従います。利用者は18歳以上である必要があります。個人チャットは他の参加者に共有されません。</p>
         <label className="check"><input type="checkbox" required name="consent" />説明を確認し、参加に同意します</label>
         <button className="primary" disabled={busy}>参加を申請</button>
       </form>

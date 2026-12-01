@@ -8,8 +8,9 @@ export interface RealAiBudget {
   settle(id: string, outcome: { kind: 'known'; micros: number } | { kind: 'unknown' }): Promise<void>;
 }
 type Usage = { promptTokenCount?: unknown; candidatesTokenCount?: unknown; thoughtsTokenCount?: unknown };
+export const geminiModel = 'gemini-3.5-flash-lite' as const;
 type Config = {
-  apiKey: string; model: 'gemini-2.5-flash-lite'; budget: RealAiBudget;
+  apiKey: string; budget: RealAiBudget;
   // Conservative externally verified ceiling, in millionths of a yen.
   maximumMicros: number; maxInputTokens: number; maxOutputTokens: number;
   inputMicrosPerToken: number; outputMicrosPerToken: number;
@@ -45,14 +46,14 @@ export function geminiProviders(config: Config): { shared: MeetingSharedProvider
     let result: unknown = { status: 'refused', usage: null };
     try {
       if (signal.aborted || clock() >= raw.deadline) return result;
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${config.model}`;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}`;
       const content = { systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts: [{ text: JSON.stringify(parsed.data) }] }] };
       await revalidate();
       if (signal.aborted || clock() >= raw.deadline) return result;
       const count = await transport(`${endpoint}:countTokens`, { method: 'POST', redirect: 'error', signal,
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.apiKey },
-        body: JSON.stringify({ generateContentRequest: { model: `models/${config.model}`, ...content } }) });
+        body: JSON.stringify({ generateContentRequest: { model: `models/${geminiModel}`, ...content } }) });
       if (!count.ok) return result;
       const countText = await count.text();
       if (Buffer.byteLength(countText) > 10000) return result;
@@ -64,7 +65,7 @@ export function geminiProviders(config: Config): { shared: MeetingSharedProvider
         method: 'POST', redirect: 'error', signal,
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.apiKey },
         body: JSON.stringify({ ...content, generationConfig: { responseMimeType: 'application/json', maxOutputTokens: config.maxOutputTokens,
-          thinkingConfig: { thinkingBudget: 0 } } })
+          thinkingConfig: { thinkingLevel: 'MINIMAL' } } })
       });
       if (!response.ok) return result;
       const text = await response.text();

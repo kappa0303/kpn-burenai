@@ -20,15 +20,15 @@ export function cloudServer(config: CloudConfig) {
       !/^[a-p]{32}$/.test(config.captureExtensionId)) throw new Error('invalid-cloud-configuration');
   // Per-token estimates cover the checked text rates at 300 JPY/USD before tax.
   // Recheck provider prices, taxes, and exchange rates before enabling billing.
-  if (config.inputMicrosPerToken < 30 || config.outputMicrosPerToken < 120) throw new Error('unsafe-cloud-rates');
+  if (config.inputMicrosPerToken < 90 || config.outputMicrosPerToken < 750) throw new Error('unsafe-cloud-rates');
   if (!Number.isSafeInteger(config.aiBudgetMicros) || config.aiBudgetMicros <= 0 ||
-      config.aiBudgetMicros > 300_000_000 || !Number.isSafeInteger(config.maximumMicros) ||
+      config.aiBudgetMicros > 200_000_000 || !Number.isSafeInteger(config.maximumMicros) ||
       config.maximumMicros <= 0 || config.maximumMicros > 250_000) throw new Error('invalid-cloud-budget');
   const clock = config.clock ?? Date.now;
   const store = cloudFirestoreStore({ projectId: 'kpn-burenai', accessToken: config.accessToken, transport: config.transport });
   const account = firebaseAccount({ webApiKey: config.firebaseWebKey, roles: config.roles, transport: config.transport });
   const budget = rollingRealAiBudget(store, clock, config.aiBudgetMicros);
-  const providers = geminiProviders({ apiKey: config.geminiKey, model: 'gemini-2.5-flash-lite', budget, clock,
+  const providers = geminiProviders({ apiKey: config.geminiKey, budget, clock,
     maxInputTokens: config.maxInputTokens, maxOutputTokens: config.maxOutputTokens,
     inputMicrosPerToken: config.inputMicrosPerToken, outputMicrosPerToken: config.outputMicrosPerToken,
     maximumMicros: config.maximumMicros, transport: config.transport });

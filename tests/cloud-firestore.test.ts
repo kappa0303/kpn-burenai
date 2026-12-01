@@ -25,6 +25,13 @@ test('cloud Firestore uses fixed TLS endpoint, identity token, and transactional
       throw new Error('unexpected-test-request');
     } });
   await store.transact(['rooms/synthetic'], () => ({ value: null, writes: { 'rooms/synthetic': { title: '合成会議' } } }));
+  const expires = Date.UTC(2026, 11, 1);
+  await store.transact(['sessions/synthetic'], () => ({ value: null, writes: {
+    'sessions/synthetic': { principal: { id: 'synthetic', role: 'host' }, csrf: 'fixture', expires, revoked: false }
+  } }));
+  const session = [...documents.values()].find(doc => doc.name.endsWith('/sessions/synthetic'));
+  assert.deepEqual((session?.fields as Record<string, unknown>).ttlExpireAt, { timestampValue: new Date(expires).toISOString() });
+  await store.transact(['sessions/synthetic'], () => ({ value: null, writes: { 'sessions/synthetic': null } }));
   assert.deepEqual(await store.transact(['rooms/synthetic'], records => ({ value: records.get('rooms/synthetic') })), { title: '合成会議' });
   await store.transact(['rooms/synthetic'], () => ({ value: null, writes: { 'rooms/synthetic': null } }));
   assert.equal(documents.size, 0);

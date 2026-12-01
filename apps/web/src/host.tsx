@@ -79,7 +79,7 @@ export function RoomControls({ room, status, summary, readOnly = false }: {
   return <details className="section controls" open={summary.state === 'prepared' || summary.state === 'paused' ? true : undefined}>
     <summary>{host ? '主催者操作・同意' : '本人の同意・退出'}</summary>
     {!afterMeeting && <>
-      <p>取得・利用・保存方針の説明を確認し、Meetにいる方全員と同意を確認してください。AIを使用する場合は字幕や質問の外部送信、事業者側の保持条件、終了後の議事録作成についても説明してください。Meetへの入退室は自動検知されません。</p>
+      <p>Meet参加者全員に字幕取得、Googleの有料Gemini APIへの字幕・質問の送信、終了後の議事録作成を説明し同意を確認してください。本システムが管理する共有データと派生データは終了後最大7日で削除します。Googleは安全対策や法的対応のため入力・回答を一定期間記録し、国外で処理・保存する場合があります。事業者内部の記録はGoogleの規約に従います。利用者は18歳以上である必要があります。個人チャットは他の参加者に共有されません。Meetへの入退室は自動検知されません。</p>
       <ul className="plain">
         <li>本人の同意{"　"}{summary.myConsent ? '同意済み' : '同意が必要'}</li>
         <li>全員の同意{"　"}{summary.allConsented ? '確認済み' : '確認待ち'}</li>

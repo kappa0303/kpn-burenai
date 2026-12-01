@@ -12,7 +12,7 @@ function setup(transport: typeof fetch, allowed = true) {
   const entries: unknown[] = [];
   const budget: RealAiBudget = { async reserve(id, max) { entries.push(['reserve', id, max]); return allowed; },
     async settle(id, value) { entries.push(['settle', id, value]); } };
-  const provider = geminiProviders({ apiKey: 'synthetic-test-key', model: 'gemini-2.5-flash-lite', budget,
+  const provider = geminiProviders({ apiKey: 'synthetic-test-key', budget,
     maximumMicros: 5000, maxInputTokens: 1000, maxOutputTokens: 100, inputMicrosPerToken: 1,
     outputMicrosPerToken: 2, transport }).private;
   return { provider, entries };
@@ -26,16 +26,17 @@ test('real provider refuses to dispatch when budget reservation is denied', asyn
 test('real provider isolates private input and settles metered cost', async () => {
   let body = '';
   const { provider, entries } = setup(async (_url, init) => {
+    assert.match(String(_url), /\/models\/gemini-3\.5-flash-lite:(countTokens|generateContent)$/);
     body = String(init?.body);
     if (String(_url).endsWith(':countTokens')) return new Response(JSON.stringify({ totalTokens: 10 }));
-    return new Response(JSON.stringify({ usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
+    return new Response(JSON.stringify({ usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, thoughtsTokenCount: 3 },
       candidates: [{ content: { parts: [{ text: JSON.stringify({ status: 'ok', scope: 'private', requestId: 'request',
         certainty: 'insufficient', topic: null, items: [] }) }] } }] }));
   });
   const result = await provider.generatePrivate(request, new AbortController().signal, async () => {}) as { status: string; usage: number };
-  assert.equal(result.status, 'ok'); assert.equal(result.usage, 20);
+  assert.equal(result.status, 'ok'); assert.equal(result.usage, 26);
   assert.match(body, /状況は/);
-  assert.equal(JSON.parse(body).generationConfig.thinkingConfig.thinkingBudget, 0); assert.deepEqual(entries[1], ['settle', 'reservation', { kind: 'known', micros: 20 }]);
+  assert.equal(JSON.parse(body).generationConfig.thinkingConfig.thinkingLevel, 'MINIMAL'); assert.deepEqual(entries[1], ['settle', 'reservation', { kind: 'known', micros: 26 }]);
 });
 test('unknown costs are not released on transport error, malformed usage or aborted request', async () => {
   for (const transport of [async () => { throw new Error('do not log'); }, async () => new Response('{}')]) {

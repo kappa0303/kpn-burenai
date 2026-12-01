@@ -258,7 +258,14 @@ function makeFirestoreStore(projectId: string, request: FirestoreTransport): Sto
             const payload = JSON.stringify(record);
             if (Buffer.byteLength(payload) > 750_000) throw new Error('record-limit');
             const head = key.includes('/captionsplit/line-') ? record as CaptionHead : undefined;
+            // TTL is only a backup for host sessions. Meeting ledgers and
+            // parent documents must survive until the cascading deletion job
+            // has removed every dependent record and retained its evidence.
+            const expiry = key.startsWith('sessions/') ? (record as HostSession).expires : undefined;
+            const sessionTtl = Number.isSafeInteger(expiry) && expiry! > 0 && expiry! <= 253402300799999
+              ? { timestampValue: new Date(expiry!).toISOString() } : undefined;
             return { update: { name, fields: { payload: { stringValue: payload },
+              ...(sessionTtl && { ttlExpireAt: sessionTtl }),
               ...Object.fromEntries(Object.entries(retentionFields(key, record))
                 .filter(([, value]) => Number.isSafeInteger(value))
                 .map(([field, value]) => [field, { integerValue: String(value) }])),
