@@ -6,7 +6,9 @@ test('cloud composition refuses invalid budgets and keeps all services unstarted
   const config = { accessToken: async () => 'synthetic-token', firebaseWebKey: 'synthetic-web-key',
     geminiKey: 'synthetic-ai-key', roles: new Map([['host-uid', 'host' as const]]),
     captureExtensionId: 'abcdefghijklmnopabcdefghijklmnop', maintenanceToken: 'A'.repeat(43), aiBudgetMicros: 1000000,
-    maxInputTokens: 1000, maxOutputTokens: 100, inputMicrosPerToken: 1, outputMicrosPerToken: 2, maximumMicros: 2000 };
+    maxInputTokens: 1000, maxOutputTokens: 100, inputMicrosPerToken: 30, outputMicrosPerToken: 120, maximumMicros: 50000 };
+  assert.throws(() => cloudServer({ ...config, inputMicrosPerToken: 1 }));
+  assert.throws(() => cloudServer({ ...config, outputMicrosPerToken: 1 }));
   assert.throws(() => cloudServer({ ...config, maintenanceToken: '' }));
   assert.throws(() => cloudServer({ ...config, captureExtensionId: '' }));
   assert.throws(() => cloudServer({ ...config, aiBudgetMicros: 300_000_001 }));
@@ -21,7 +23,7 @@ test('cloud API authenticates through Firebase and emits the Hosting session coo
     geminiKey: 'synthetic-ai-key', roles: new Map([['host-uid', 'host']]),
     captureExtensionId: 'abcdefghijklmnopabcdefghijklmnop', maintenanceToken: 'A'.repeat(43),
     aiBudgetMicros: 1000000, maxInputTokens: 1000, maxOutputTokens: 100,
-    inputMicrosPerToken: 1, outputMicrosPerToken: 2, maximumMicros: 2000,
+    inputMicrosPerToken: 30, outputMicrosPerToken: 120, maximumMicros: 50000,
     async transport(url, init) {
       const path = String(url);
       if (path.startsWith('https://identitytoolkit.googleapis.com/')) return Response.json({

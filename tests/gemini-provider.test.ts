@@ -34,7 +34,8 @@ test('real provider isolates private input and settles metered cost', async () =
   });
   const result = await provider.generatePrivate(request, new AbortController().signal, async () => {}) as { status: string; usage: number };
   assert.equal(result.status, 'ok'); assert.equal(result.usage, 20);
-  assert.match(body, /状況は/); assert.deepEqual(entries[1], ['settle', 'reservation', { kind: 'known', micros: 20 }]);
+  assert.match(body, /状況は/);
+  assert.equal(JSON.parse(body).generationConfig.thinkingConfig.thinkingBudget, 0); assert.deepEqual(entries[1], ['settle', 'reservation', { kind: 'known', micros: 20 }]);
 });
 test('unknown costs are not released on transport error, malformed usage or aborted request', async () => {
   for (const transport of [async () => { throw new Error('do not log'); }, async () => new Response('{}')]) {

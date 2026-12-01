@@ -63,7 +63,8 @@ export function geminiProviders(config: Config): { shared: MeetingSharedProvider
       const response = await transport(`${endpoint}:generateContent`, {
         method: 'POST', redirect: 'error', signal,
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.apiKey },
-        body: JSON.stringify({ ...content, generationConfig: { responseMimeType: 'application/json', maxOutputTokens: config.maxOutputTokens } })
+        body: JSON.stringify({ ...content, generationConfig: { responseMimeType: 'application/json', maxOutputTokens: config.maxOutputTokens,
+          thinkingConfig: { thinkingBudget: 0 } } })
       });
       if (!response.ok) return result;
       const text = await response.text();
