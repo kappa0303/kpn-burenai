@@ -41,7 +41,8 @@ function render(result) {
   }
   get('prepare').disabled = busy || !['stopped', 'pair-key'].includes(result.phase);
   get('pair').disabled = busy || result.phase !== 'pair-key';
-  get('start').disabled = busy || result.phase !== 'ready' || !get('confirmed').checked;
+  get('start').disabled = busy || result.destination === 'cloud' || result.phase !== 'ready' || !get('confirmed').checked;
+  get('destination').disabled = busy || !['stopped', 'pair-key'].includes(result.phase);
   get('metrics').textContent = result.phase === 'occupied' ? '' : [
     '送信状態 ' + (deliveries[result.delivery] ?? '状態不明'),
     '取得世代 ' + (result.generation ?? '未接続') + ' ／ 同意版 ' + (result.consentVersion ?? '未確認'),
@@ -102,7 +103,7 @@ async function run(command, fields) {
 }
 
 get('version').textContent = 'v' + version;
-get('prepare').addEventListener('click', () => { localStop = false; void run('prepare'); });
+get('prepare').addEventListener('click', () => { localStop = false; void run('prepare', { destination: get('destination').value }); });
 get('pair').addEventListener('click', () => {
   const code = get('code').value.trim();
   get('code').value = '';

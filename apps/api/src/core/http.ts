@@ -20,10 +20,10 @@ import type { MeetingPrivateProvider, MeetingSharedProvider } from '@kpn/contrac
 import type { Store } from './store';
 
 const localOrigin = 'http://127.0.0.1:5173';
-const cookie = 'kpn_local_session';
+const localCookie = 'kpn_local_session';
 const maxBody = 65_536;
 
-function identity(request: IncomingMessage): RequestIdentity {
+function identity(request: IncomingMessage, cookie: string): RequestIdentity {
   const cookies = (request.headers.cookie ?? '').split(';').map(value => value.trim())
     .filter(value => value.startsWith(cookie + '='));
   const credential = cookies.length === 1 ? cookies[0]!.slice(cookie.length + 1) : '';
@@ -75,18 +75,23 @@ function send(response: ServerResponse, status: number, data: object) {
 
 export function coreServer(store: Store, {
   clock = Date.now, account = emulatorAccount, log = safeLog, autoMaintenance = true, privateSaveMs = 300_000,
-  syntheticExtension = false, isolatedRecovery = false, providers, webOrigin = localOrigin, secureCookies = false
+  syntheticExtension = false, isolatedRecovery = false, providers, webOrigin = localOrigin, secureCookies = false, captureExtensionId
 }: {
   clock?: Clock; account?: VerifyAccount; log?: SafeLogger; autoMaintenance?: boolean; privateSaveMs?: number;
   syntheticExtension?: boolean; isolatedRecovery?: boolean;
   providers?: { private: MeetingPrivateProvider; shared: MeetingSharedProvider };
-  webOrigin?: string; secureCookies?: boolean;
+  webOrigin?: string; secureCookies?: boolean; captureExtensionId?: string;
 } = {}) {
   const origin = webOrigin;
   if (origin !== localOrigin && (!secureCookies || origin !== 'https://kpn-burenai.web.app')) {
     throw new Error('invalid-web-origin');
   }
+  if (syntheticExtension && origin !== localOrigin) throw new Error('invalid-extension-configuration');
+  if (captureExtensionId && (origin === localOrigin || !/^[a-p]{32}$/.test(captureExtensionId))) {
+    throw new Error('invalid-extension-configuration');
+  }
   const cookieSecurity = secureCookies ? '; Secure' : '';
+  const cookie = origin === localOrigin ? localCookie : '__session';
   const rooms = roomService(store, clock, account, privateSaveMs, syntheticExtension);
   const captions = captionService(store, clock);
   const lifecycle = lifecycleService(store, clock);
@@ -189,16 +194,18 @@ export function coreServer(store: Store, {
     const room = /^\/api\/rooms\/([A-Za-z0-9_-]{1,128})\/([a-z-]+)$/.exec(path);
     const capture = /^\/api\/capture\/([A-Za-z0-9_-]{1,128})\/(claim|lease|rotate|batch)$/.exec(path);
     const requestedOrigin = request.headers.origin;
-    const extensionOrigin = syntheticExtension && request.socket.localAddress === '127.0.0.1' &&
-      request.socket.remoteAddress === '127.0.0.1' &&
-      typeof requestedOrigin === 'string' && /^chrome-extension:\/\/[a-p]{32}$/.test(requestedOrigin);
+    const extensionOrigin = typeof requestedOrigin === 'string' && (
+      Boolean(captureExtensionId && requestedOrigin === `chrome-extension://${captureExtensionId}`) ||
+      syntheticExtension && request.socket.localAddress === '127.0.0.1' && request.socket.remoteAddress === '127.0.0.1' &&
+        /^chrome-extension:\/\/[a-p]{32}$/.test(requestedOrigin));
     if (extensionOrigin && path === target && (capture || path === '/api/health')) {
       response.setHeader('Access-Control-Allow-Origin', requestedOrigin);
       response.setHeader('Vary', 'Origin');
     }
     if (request.method === 'GET' && target === '/api/health') {
       log('health');
-      return { status: 'ok', mode: 'local', ai: providers ? 'configured' : 'mock', ...(syntheticExtension && { extension: 'synthetic-p5a' }) };
+      return { status: 'ok', mode: origin === localOrigin ? 'local' : 'cloud', ai: providers ? 'configured' : 'mock',
+        ...(syntheticExtension ? { extension: 'synthetic-p5a' } : captureExtensionId ? { extension: 'paired' } : {}) };
     }
     if (request.method === 'OPTIONS' && capture && path === target) {
       if (!extensionOrigin || request.headers.cookie !== undefined ||
@@ -211,23 +218,23 @@ export function coreServer(store: Store, {
     const deletion = /^\/api\/admin\/deletion\/([A-Za-z0-9_-]{1,128})$/.exec(path);
     if (request.method === 'GET') {
       if (request.headers.origin && request.headers.origin !== origin) reject(403, 'forbidden');
-      if (path === '/api/admin/deletion') return { ...await lifecycle.report(identity(request)), credentialsReaped,
+      if (path === '/api/admin/deletion') return { ...await lifecycle.report(identity(request, cookie)), credentialsReaped,
         recovery: 'normal-synthetic', indexing: ledgerIndexing || legacySessionsPending };
-      if (room?.[2] === 'minutes' && !url.search) return minutes.access(room[1]!, identity(request), 'read');
-      if (reservation && !url.search) return lifecycle.budget(identity(request), 'lookup', reservation[1]);
-      if (path === '/api/admin/budget') return lifecycle.budget(identity(request), 'view');
+      if (room?.[2] === 'minutes' && !url.search) return minutes.access(room[1]!, identity(request, cookie), 'read');
+      if (reservation && !url.search) return lifecycle.budget(identity(request, cookie), 'lookup', reservation[1]);
+      if (path === '/api/admin/budget') return lifecycle.budget(identity(request, cookie), 'view');
       if (room && (room[2] === 'status' || room[2] === 'snapshot' || room[2] === 'sync')) {
         const asOf = url.searchParams.getAll(room[2] === 'snapshot' ? 'page' : 'after');
         if (room[2] === 'sync' ? asOf.length !== 1 || url.searchParams.size !== 1 : room[2] === 'snapshot' ? url.searchParams.size !== asOf.length || asOf.length > 1 : url.searchParams.size !== 0) {
           reject(400, 'invalid-input');
         }
-        return rooms.view(room[1]!, identity(request), room[2], asOf[0]);
+        return rooms.view(room[1]!, identity(request, cookie), room[2], asOf[0]);
       }
       if (room && ['timeline', 'agenda', 'shared', 'ai-job', 'ai-limits'].includes(room[2]!)) {
         const action = room[2]!;
         const compact = action === 'timeline' && url.searchParams.get('view') === 'compact';
         if (url.searchParams.size !== (action === 'ai-job' || compact ? 1 : 0)) reject(400, 'invalid-input');
-        return sharedAi.read(room[1]!, identity(request), action, action === 'timeline' ? { compact } : { id: url.searchParams.get('id') });
+        return sharedAi.read(room[1]!, identity(request, cookie), action, action === 'timeline' ? { compact } : { id: url.searchParams.get('id') });
       }
       return reject(404, 'not-found');
     }
@@ -243,7 +250,7 @@ export function coreServer(store: Store, {
     attempts.set(rateKey, rate);
     // Private dispatch has its own handler and no shared AI entry point.
     if (room?.[2] === 'private') {
-      const actor = identity(request);
+      const actor = identity(request, cookie);
       return privateAi(room[1]!, actor, (await readJson(request)).data);
     }
     const { raw, data } = await readJson(request);
@@ -261,7 +268,7 @@ export function coreServer(store: Store, {
       response.setHeader('Set-Cookie', `${cookie}=${credential}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${path === '/api/join' ? 691200 : 28800}${cookieSecurity}`);
       return { ...result, csrf };
     }
-    const actor = identity(request);
+    const actor = identity(request, cookie);
     if (path === '/api/auth/logout') {
       const outcome = await rooms.logout(actor);
       response.setHeader('Set-Cookie', `${cookie}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${cookieSecurity}`);

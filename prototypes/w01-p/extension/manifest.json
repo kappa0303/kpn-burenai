@@ -13,10 +13,11 @@
     "default_title": "Meet 字幕検証"
   },
   "content_security_policy": {
-    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; object-src 'none'; connect-src http://127.0.0.1:8787; form-action 'none'; base-uri 'none'"
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; object-src 'none'; connect-src http://127.0.0.1:8787 https://kpn-burenai.web.app; form-action 'none'; base-uri 'none'"
   },
   "host_permissions": [
-    "http://127.0.0.1/*"
+    "http://127.0.0.1/*",
+    "https://kpn-burenai.web.app/*"
   ],
   "background": {
     "service_worker": "background.js",

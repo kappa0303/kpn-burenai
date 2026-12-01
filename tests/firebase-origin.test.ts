@@ -18,6 +18,24 @@ test('Firebase origin requires secure cookies and rejects untrusted origins', as
     assert.equal((await request('https://attacker.invalid')).status, 403);
     const response = await request('https://kpn-burenai.web.app');
     assert.equal(response.status, 200);
-    assert.match(response.headers.get('set-cookie')!, /HttpOnly; SameSite=Strict; Max-Age=28800; Secure/);
+    assert.match(response.headers.get('set-cookie')!, /^__session=.*HttpOnly; SameSite=Strict; Max-Age=28800; Secure/);
+  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
+
+test('cloud caption endpoint admits only the configured extension origin', async () => {
+  const trusted = 'abcdefghijklmnopabcdefghijklmnop';
+  assert.throws(() => coreServer(memoryStore(), { webOrigin: 'https://kpn-burenai.web.app', secureCookies: true,
+    syntheticExtension: true }));
+  const server = coreServer(memoryStore(), { webOrigin: 'https://kpn-burenai.web.app', secureCookies: true,
+    captureExtensionId: trusted, autoMaintenance: false, log: () => undefined }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const preflight = (id: string) => fetch(base + '/api/capture/room/batch', { method: 'OPTIONS', headers: {
+      Origin: 'chrome-extension://' + id, 'Access-Control-Request-Method': 'POST' } });
+    const accepted = await preflight(trusted);
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.headers.get('access-control-allow-origin'), 'chrome-extension://' + trusted);
+    assert.equal((await preflight('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')).status, 403);
   } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });

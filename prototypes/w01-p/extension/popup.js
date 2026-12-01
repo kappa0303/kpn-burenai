@@ -152,7 +152,7 @@ async function run(command) {
     if (command === 'live') {
       const result = await chrome.runtime.sendMessage({ command: 'live-bind', tabId, documentId, address: tabAddress, confirmed: true });
       if (!result?.accepted) throw new Error('live unavailable');
-      get('notice').textContent = 'ペアリング済みのローカル会議へ送信中。接続後の新しい字幕から送ります。';
+      get('notice').textContent = 'ペアリング済みの会議へ送信中。接続後の新しい字幕から送ります。';
     } else if (command === 'start') {
       await bindDocument();
       renderResponse(await send(command, { consent: true, expectedAddress: tabAddress }));

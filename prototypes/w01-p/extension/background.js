@@ -48,9 +48,10 @@ export function commandFor(message, sender) {
   if (message.command === 'status' && Object.keys(message).length === 1) {
     return sameDocument || !owner ? capture.diagnostics() : { phase: 'occupied' };
   }
-  if (message.command === 'prepare' && Object.keys(message).length === 1 && (!owner || sameDocument)) {
+  if (message.command === 'prepare' && (Object.keys(message).length === 1 ||
+      Object.keys(message).length === 2 && ['local', 'cloud'].includes(message.destination)) && (!owner || sameDocument)) {
     owner = { tab: sender.tab.id, document: sender.documentId };
-    return capture.prepare();
+    return capture.prepare(message.destination ?? 'local');
   }
   if (!sameDocument) return;
   switch (message.command) {

@@ -2,6 +2,7 @@
 import './captions.js';
 
 export const apiOrigin = 'http://127.0.0.1:8787';
+const cloudOrigin = 'https://kpn-burenai.web.app';
 const encoder = new TextEncoder();
 const maxBatchBytes = 65_536;
 const maxBatchEvents = 300;
@@ -83,7 +84,8 @@ export class SyntheticCapture {
   get active() { return this.phase === 'capturing' || this.phase === 'ready'; }
 
   diagnostics() {
-    return { mode: 'synthetic-loopback', phase: this.phase, reason: this.reason,
+    return { mode: this.destination === 'cloud' ? 'paired-cloud' : 'synthetic-loopback',
+      destination: this.destination ?? 'local', phase: this.phase, reason: this.reason,
       generation: this.generation ?? null, consentVersion: this.consentVersion ?? null,
       leaseUntil: this.leaseUntil ?? null, expiresAt: this.expiresAt ?? null,
       fixtureComplete: this.fixtureComplete ?? false, delivery: this.delivery ?? 'idle', unsent: this.pending.length, awaiting: this.inFlight?.events.length ?? 0,
@@ -104,12 +106,15 @@ export class SyntheticCapture {
     this.key = this.publicKey = this.credential = this.sessionId = this.leaseUntil = this.expiresAt = undefined;
   }
 
-  async prepare() {
+  async prepare(destination = 'local') {
+    if (!['local', 'cloud'].includes(destination)) fail('destination');
     if (this.active || this.phase === 'pairing' || this.phase === 'generating') fail('state');
     this.metrics = newMetrics();
     for (const buckets of Object.values(this.ackLatency)) buckets.fill(0);
     this.generation = this.consentVersion = this.lastTick = undefined;
     this.fixtureComplete = false;
+    this.destination = destination;
+    this.origin = destination === 'cloud' ? cloudOrigin : apiOrigin;
     this.phase = 'generating';
     const controller = this.controller = new AbortController();
     try {
@@ -140,7 +145,7 @@ export class SyntheticCapture {
     const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
     let response;
     try {
-      response = await this.request(apiOrigin + path, {
+      response = await this.request(this.origin + path, {
         ...init, method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store',
         signal: requestSignal
       });
@@ -176,12 +181,14 @@ export class SyntheticCapture {
     Object.assign(this, { meetingId, generation, consentVersion, phase: 'pairing' });
     const { signal } = this.controller;
     try {
-      const health = await this.request(apiOrigin + '/api/health', {
+      const health = await this.request(this.origin + '/api/health', {
         credentials: 'omit', redirect: 'error', cache: 'no-store',
         signal: AbortSignal.any([signal, AbortSignal.timeout(3000)])
       });
       const marker = health.ok && await health.json();
-      if (marker?.mode !== 'local' || marker.ai !== 'mock' || marker.extension !== 'synthetic-p5a') fail('destination');
+      const verified = this.destination === 'cloud' ? marker?.mode === 'cloud' && marker.ai === 'configured' && marker.extension === 'paired' :
+        marker?.mode === 'local' && marker.ai === 'mock' && marker.extension === 'synthetic-p5a';
+      if (!verified) fail('destination');
       const sentAt = this.now();
       const result = await this.post('claim', code, JSON.stringify({ generation }), signal);
       if (signal.aborted) return;
@@ -201,7 +208,7 @@ export class SyntheticCapture {
   }
 
   start(participants, endurance = false) {
-    if (this.phase !== 'ready' || ![3, 4].includes(participants) || typeof endurance !== 'boolean') fail('state');
+    if (this.destination === 'cloud' || this.phase !== 'ready' || ![3, 4].includes(participants) || typeof endurance !== 'boolean') fail('state');
     this.assertLive();
     this.liveInput = false;
     this.phase = 'capturing';

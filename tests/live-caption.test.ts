@@ -23,3 +23,20 @@ test('live caption delivery requires a paired lease and explicit consent, and st
   now += 100;
   assert.throws(() => capture.ingestLive({ ...event, seq: 2 }));
 });
+
+test('cloud delivery uses the fixed hostname and rejects synthetic scenario playback', async () => {
+  const urls: string[] = [];
+  const capture = new SyntheticCapture({ request: async (url: string) => {
+    urls.push(url);
+    if (url.endsWith('/api/health')) return Response.json({ mode: 'cloud', ai: 'configured', extension: 'paired' });
+    if (url.endsWith('/claim')) return Response.json({ generation: 1, consentVersion: 1, sessionId: 'session',
+      leaseUntil: Date.now() + 19000, expiresAt: Date.now() + 110000, credential: 'A'.repeat(32) });
+    throw new Error('unexpected request');
+  } });
+  await capture.prepare('cloud');
+  await capture.pair({ meetingId: 'meeting', generation: 1, consentVersion: 1, code: 'A'.repeat(32) });
+  assert.equal(capture.phase, 'ready');
+  assert.ok(urls.every(url => new URL(url).origin === 'https://kpn-burenai.web.app'));
+  assert.throws(() => capture.start(3));
+  capture.stop();
+});

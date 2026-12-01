@@ -11,10 +11,11 @@ button { padding: .4rem .75rem; margin: .25rem .2rem .25rem 0; }
 pre { overflow-wrap: anywhere; white-space: pre-wrap; background: #edf3f8; padding: 1rem; }
 </style>
 <h1>Phase 5A 合成字幕接続 <small id="version"></small></h1>
-<p>合成データ専用。接続先は <code>http://127.0.0.1:8787</code> の Mock 会議 API です。</p>
+<p>ローカルは合成試験用です。本番接続を選ぶ場合、参加者全員の同意と会議の接続先を確認してください。</p>
 <p>主催者が担当者を指定し、Web で現在の同意版と説明確認を確認して会議を開始します。</p>
 <fieldset>
   <legend>合成会議とのペアリング</legend>
+  <label>接続先 <select id="destination"><option value="local">ローカル合成会議</option><option value="cloud">kpn-burenai.web.app</option></select></label>
   <button id="prepare">公開鍵を生成</button>
   <label>主催者に渡す公開鍵 <input id="publicKey" readonly></label>
   <label>会議 ID <input id="meetingId" maxlength="128" autocomplete="off"></label>
