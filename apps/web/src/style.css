@@ -126,3 +126,29 @@ blockquote footer { color: var(--muted); font-size: .85rem; }
 .display-controls button { min-height: 44px; }
 .display-controls a { color: #123d70; }
 .board-chat { border-top: 1px solid #516a7c; }
+
+/* P15-B: compact operation layout, limited to the synthetic demo. */
+.demo-banner { padding: .3rem max(1rem, calc((100vw - 82rem) / 2)); font-size: .8rem; }
+.demo-banner details { display: inline; margin-left: .7rem; }
+.demo-banner summary { display: inline; min-height: 0; padding: 0; }
+.demo-meeting-header { padding: .55rem 0; }
+.demo-title-line { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .2rem .6rem; }
+.demo-title-line h1 { font-size: 1.25rem; margin: 0; }
+.demo-title-line span { font-size: .9rem; font-weight: 700; }
+.demo-current-topic { margin: .15rem 0; font-size: .9rem; }
+.demo-header-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .35rem; }
+.demo-header-actions button, .demo-menu > summary { min-height: 44px; padding: .45rem .6rem; }
+.demo-menu > summary { display: flex; align-items: center; border: 1px solid #8fa8a4; border-radius: .48rem; background: #fff; color: #192d32; }
+.demo-menu[open] { flex-basis: 100%; }
+.demo-menu-content { display: flex; flex-wrap: wrap; gap: .5rem; padding: .5rem; background: white; border: 1px solid #c9d9d6; }
+.demo-menu-content p { flex-basis: 100%; margin: 0; }
+.demo-menu-content a { display: inline-flex; min-height: 44px; align-items: center; }
+.demo-admin .controls { margin: .3rem 0; }
+.demo-paused { margin: .35rem 0 0; font-size: .85rem; color: #563e1a; }
+.meeting:has(.demo-meeting-header) .section { margin-top: .5rem; padding: .75rem; border-radius: .3rem; }
+.meeting:has(.demo-meeting-header) .row { margin-top: .45rem; padding-top: .45rem; }
+@media (max-width: 899px) {
+  .meeting:has(.demo-meeting-header) { padding-bottom: 4.5rem; }
+  .meeting:has(.demo-meeting-header) .mobile-nav { position: fixed; top: auto; bottom: 0; left: 0; right: 0; padding: .4rem .6rem max(.4rem, env(safe-area-inset-bottom)); border-top: 1px solid #8fa8a4; z-index: 5; }
+  .meeting:has(.demo-meeting-header) .mobile-nav button[aria-current="page"] { background: #105b51; color: #fff; }
+}

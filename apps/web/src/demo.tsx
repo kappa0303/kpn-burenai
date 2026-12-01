@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { CaptionEvent } from '@kpn/contracts';
 import { mockAi } from './ai';
@@ -35,6 +35,12 @@ const initialSummary: Summary = {
 function Demo() {
   const [state, setState] = useState<DemoState>({ summary: initialSummary, notice: '' });
   const { summary } = state;
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (summary.state !== 'active') return;
+    const timer = window.setInterval(() => setElapsed(value => value + 1), 1000);
+    return () => { window.clearInterval(timer); };
+  }, [summary.state]);
   const status: Extract<Status, { participation: 'host' }> = {
     ...summary, participation: 'host', capturerId: 'speaker-a', members: memberList
   };
@@ -76,19 +82,14 @@ function Demo() {
   const createAdapter = useCallback((agenda: string[]) => mockAi(agenda), []);
 
   return <>
-    <nav aria-label="表示例"><a href="?view=shared" target="_blank" rel="noreferrer">共有表示例を別タブで開く</a>{' · '}
-      仮想カメラ表示例： <a href="?view=camera&amp;density=simple" target="_blank" rel="noreferrer">簡潔</a>{' / '}
-      <a href="?view=camera" target="_blank" rel="noreferrer">標準</a>{' / '}
-      <a href="?view=camera&amp;density=dense" target="_blank" rel="noreferrer">高密度</a>（別タブ）</nav>
     <aside className="demo-banner" aria-label="デモの制約">
-      <strong>ブラウザデモ · 固定合成データ · Mock AI</strong>
-      <p>状態・議題・チャットはこのタブ内だけで模擬します。通信・認証・保存・Meet接続はありません。このデモは統合試験やセキュリティ検証の代わりにはなりません。</p>
-      <details><summary>模擬機能と未対応機能</summary>
-        <p>操作可能: 会議開始/一時停止/再開/終了、字幕閲覧、タイムライン、議題、支援ボタン、個人/共有チャット、決定事項・ToDo、議事録表示。</p>
-        <p>未対応: 複数端末同期、実会議・字幕入力、認証、同意証跡、永続保存、資料アップロード、AIサービス、本番DB、実際の権限・削除保証。</p>
+      <strong>固定合成データ · Mock AI</strong>
+      <details><summary>デモの制約と安全上の案内</summary>
+        <p>このタブ内だけの模擬です。通信・認証・保存・Meet接続はありません。実際の会議情報を入力しないでください。</p>
+        <p>複数端末同期、実会議・字幕入力、認証、同意証跡、永続保存、資料アップロード、AIサービス、本番DB、実際の権限・削除保証は未対応です。</p>
       </details>
     </aside>
-    <Meeting room={room} agendaSeed={['会場を決める', '参加費を決める']} displayName="合成話者A" createAdapter={createAdapter} demoMode />
+    <Meeting room={room} agendaSeed={['会場を決める', '参加費を決める']} displayName="合成話者A" createAdapter={createAdapter} demoMode elapsedSeconds={elapsed} />
   </>;
 }
 

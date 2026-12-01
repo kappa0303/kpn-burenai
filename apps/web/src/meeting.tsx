@@ -207,13 +207,14 @@ function MinutesView({ adapter, endedAt, canEdit, connected, cursor, readOnly = 
   </section>;
 }
 
-export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi, demoMode = false }: {
+export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi, demoMode = false, elapsedSeconds = 0 }: {
   room: ReturnType<typeof useRoom>; agendaSeed: string[]; displayName?: string;
-  createAdapter?: (agenda: string[]) => MeetingAi; demoMode?: boolean;
+  createAdapter?: (agenda: string[]) => MeetingAi; demoMode?: boolean; elapsedSeconds?: number;
 }) {
   const { status, projection } = room;
   const [adapter] = useState(() => createAdapter(agendaSeed));
   const [tab, setTab] = useState<Tab>('会議');
+  const [confirmEnd, setConfirmEnd] = useState(false);
   const [desktopTab, setDesktopTab] = useState<Exclude<Tab, '会議'>>('支援');
   const [agenda, setAgenda] = useState<readonly AgendaItem[]>([]);
   const [timeline, setTimeline] = useState<Timeline>();
@@ -448,7 +449,30 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
   })}</div>;
 
   return <main className="meeting" ref={panels}>
-    <header className="meeting-header">
+    {demoMode ? <header className="meeting-header demo-meeting-header">
+      <div className="demo-title-line"><h1>{summary.title}</h1><span>{stateLabels[summary.state]} · {Math.floor(elapsedSeconds / 60).toString().padStart(2, '0')}:{(elapsedSeconds % 60).toString().padStart(2, '0')}</span></div>
+      <p className="demo-current-topic">現在の話題 · {topic?.title ?? '準備中'}</p>
+      <div className="demo-header-actions">
+        {status.participation === 'host' && summary.state !== 'ended' && summary.state !== 'quarantined' && <>
+          {summary.state === 'active' ? <button type="button" disabled={room.busy || !connected} onClick={() => void room.act('state', { action: 'pause' })}>一時停止</button> :
+            <button type="button" className="primary" disabled={room.busy || !connected || !summary.allConsented || !summary.explained || !status.capturerId}
+              onClick={() => void room.act('state', { action: summary.state === 'prepared' ? 'start' : 'resume' })}>{summary.state === 'prepared' ? '会議を開始' : '会議を再開'}</button>}
+          <button type="button" disabled={room.busy || !connected} onClick={() => setConfirmEnd(true)}>終了</button>
+        </>}
+        <details className="demo-menu"><summary>表示モード</summary><div className="demo-menu-content">
+          <p>操作モードを表示中。以下は固定合成データの別タブ表示で、同期しません。</p>
+          <a href="?view=shared" target="_blank" rel="noreferrer">共有表示</a>
+          <a href="?view=camera&amp;density=simple" target="_blank" rel="noreferrer">カメラ · 簡潔</a>
+          <a href="?view=camera" target="_blank" rel="noreferrer">カメラ · 標準</a>
+          <a href="?view=camera&amp;density=dense" target="_blank" rel="noreferrer">カメラ · 高密度</a>
+        </div></details>
+        <details className="demo-menu demo-admin"><summary>{status.participation === 'host' ? '管理・同意' : '同意・退出'}</summary>
+          <RoomControls key={summary.consentVersion} room={room} status={status} summary={summary} readOnly />
+        </details>
+      </div>
+      {confirmEnd && <Confirmation title="会議を終了しますか？" disabled={room.busy || !connected} cancel={() => setConfirmEnd(false)} confirm={() => { setConfirmEnd(false); void room.act('state', { action: 'end' }); }}><p>字幕取得と会議中のAI処理を停止します。</p></Confirmation>}
+      {summary.state === 'paused' && <p className="demo-paused">字幕取得・会議中のAI処理は停止中。途中参加・退出、同意撤回、担当者変更時は全員の同意を取り直してください。</p>}
+    </header> : <header className="meeting-header">
       <p className="eyebrow">会議支援 / 開発版</p>
       <h1>{summary.title}</h1>
       <p>{adapter.mode === "connected" ? "サーバーのMock AI Providerを使用しています。" : "画面内Mockデモ"}</p>
@@ -462,7 +486,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
       {summary.state === 'paused' && <p className="callout">
         字幕取得と会議中のAI処理を停止しています。途中参加・退出、同意撤回、担当者変更があった場合は全員の同意を取り直してください。
       </p>}
-    </header>
+    </header>}
     <nav className="mobile-nav" aria-label="会議の画面">{tabs.map(name => <button key={name} type="button"
       aria-current={tab === name ? 'page' : undefined} onClick={() => select(name, true)}>{name}</button>)}</nav>
     <div className="workspace">
@@ -484,7 +508,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
             <button className="plain-button" onClick={() => select('支援', true)}>すべての支援を見る</button>
           </section>
         </>}
-        <RoomControls key={summary.consentVersion} room={room} status={status} summary={summary} readOnly={demoMode} />
+        {!demoMode && <RoomControls key={summary.consentVersion} room={room} status={status} summary={summary} />}
         <Agenda items={agenda} update={updateAgenda} adapter={adapter} readOnly={demoMode} disabled={!connected || room.busy || endedAt != null || status.participation !== "host"} />
         {timeline?.agendaSuggestions?.length ? <section className="section">
           <h2>AIによる議題の候補</h2>
