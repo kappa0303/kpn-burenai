@@ -1,4 +1,6 @@
 import { publicAgenda } from './demo-scenario';
+import { DemoDisplay } from './demo-display';
+import type { Density, PublicBoard } from './demo-display';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { agendaStates, aiLabel, explicitShare, mockAi, priority, privateDeadline, supportFeatures } from './ai';
 import type { AgendaItem, AiState, Answer, Evidence as Source, Feature, MeetingAi, Minutes, Request, SharedPost, Timeline } from './ai';
@@ -215,6 +217,8 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
   const { status, projection } = room;
   const [adapter] = useState(() => createAdapter(agendaSeed));
   const [tab, setTab] = useState<Tab>('会議');
+  const [connectedView, setConnectedView] = useState<'operation' | 'shared' | 'camera'>('operation');
+  const [connectedDensity, setConnectedDensity] = useState<Density>('standard');
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [dashboardView, setDashboardView] = useState<'detail' | 'compact' | 'collapsed'>('compact');
   const [timelineOrder, setTimelineOrder] = useState<'newest' | 'oldest'>('newest');
@@ -470,7 +474,38 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
       onClick={() => requestSupport(feature[0])}>{feature[1]}</button>;
   })}</div>;
 
+  if (!demoMode && connectedView !== 'operation') {
+    const safeTopic = connected && !timelineError && !topic?.corrected ? topic : undefined;
+    const board: PublicBoard = {
+      topic: safeTopic?.title ?? '状況を確認中', summary: safeTopic?.summary ?? '共有可能な話題を確認できません。',
+      updated: safeTopic ? clock(safeTopic.updatedAt) : '—', state: connected ? stateLabels[summary.state] : '接続確認中',
+      agenda: connected ? agenda.filter(item => !item.issue).map(item => `${item.state} / ${item.title}`) : [],
+      timeline: connected && !timelineError ? (timeline?.topics ?? []).filter(item => !item.corrected)
+        .map(item => `${item.title} / ${item.summary}`) : [],
+      decisions: connected ? agenda.filter(item => item.confirmed && !item.issue && item.conclusion)
+        .map(item => item.conclusion!) : [],
+      issues: [], todos: [], confirmedPosts: []
+    };
+    return <div className={`demo-display-shell ${connectedView === 'camera' ? 'embedded-camera' : ''}`}>
+      <nav className="demo-display-toolbar" aria-label="表示モードの切替">
+        <button type="button" onClick={() => setConnectedView('operation')}>操作画面に戻る</button>
+        <button type="button" onClick={() => setConnectedView(connectedView === 'camera' ? 'shared' : 'camera')}>
+          {connectedView === 'camera' ? '共有表示' : '仮想カメラ'}
+        </button>
+        {connectedView === 'camera' && <label>表示密度 <select value={connectedDensity}
+          onChange={event => setConnectedDensity(event.target.value as Density)}>
+          <option value="simple">簡潔</option><option value="standard">標準</option><option value="dense">高密度</option>
+        </select></label>}
+      </nav>
+      <DemoDisplay camera={connectedView === 'camera'} publicBoard={board} density={connectedDensity} embedded live />
+    </div>;
+  }
+
   return <main className="meeting" ref={panels}>
+    {!demoMode && <nav aria-label="表示モード" className="demo-header-actions">
+      <button type="button" onClick={() => setConnectedView('shared')}>共有表示</button>
+      <button type="button" onClick={() => setConnectedView('camera')}>仮想カメラ</button>
+    </nav>}
     {demoMode ? <header className="meeting-header demo-meeting-header">
       <div className="demo-title-line"><h1>{summary.title}</h1><span>{stateLabels[summary.state]} · {Math.floor(elapsedSeconds / 60).toString().padStart(2, '0')}:{(elapsedSeconds % 60).toString().padStart(2, '0')}</span></div>
       <p className="demo-current-topic">現在の話題 · {topic?.title ?? '準備中'}</p>

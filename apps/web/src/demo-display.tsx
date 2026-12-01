@@ -19,8 +19,8 @@ const board: PublicBoard = {
 
 export type Density = 'simple' | 'standard' | 'dense';
 const densityLabels: Record<Density, string> = { simple: '簡潔', standard: '標準', dense: '高密度' };
-export function DemoDisplay({ camera, publicBoard, density, embedded = false }: {
-  camera: boolean; publicBoard?: PublicBoard; density?: Density; embedded?: boolean;
+export function DemoDisplay({ camera, publicBoard, density, embedded = false, live = false }: {
+  camera: boolean; publicBoard?: PublicBoard; density?: Density; embedded?: boolean; live?: boolean;
 }) {
   const queryDensity = new URLSearchParams(location.search).get('density');
   const level: Density = density ?? (queryDensity === 'simple' || queryDensity === 'dense' ? queryDensity : 'standard');
@@ -65,15 +65,15 @@ export function DemoDisplay({ camera, publicBoard, density, embedded = false }: 
   return <div className={`display-page ${camera ? 'camera-page' : 'shared-page'}`}>
     {!camera && <details className="display-controls"><summary>共有表示の操作</summary><nav aria-label="共有表示の操作">
       <button type="button" onClick={() => void fullscreen()}>全画面切替</button>
-      <button type="button" aria-pressed={showChat} onClick={() => setShowChat(value => !value)}>{showChat ? '共有チャットを隠す' : '共有チャットを表示'}</button>
-      <a href={session && validSession(session) ? `?view=shared&session=${session}` : "?view=shared"} target="_blank" rel="noreferrer">別タブで開く</a>
+      {!live && <button type="button" aria-pressed={showChat} onClick={() => setShowChat(value => !value)}>{showChat ? '共有チャットを隠す' : '共有チャットを表示'}</button>}
+      {!live && <a href={session && validSession(session) ? `?view=shared&session=${session}` : "?view=shared"} target="_blank" rel="noreferrer">別タブで開く</a>}
       {!embedded && <a href="./">操作画面へ</a>}<span role="status">{fullscreenError}</span>
     </nav></details>}
     <main className={`public-board ${camera ? 'camera-board' : 'shared-board'} ${level}`} aria-label={camera ? `仮想カメラ表示 ${densityLabels[level]}` : '共有表示'}>
-      <header><strong>会議支援 / 架空の交流会</strong><span>{currentBoard.state} · 更新 {currentBoard.updated}</span></header>
-      <p className="board-notice">{embedded ? '同一タブの合成会議 · 別端末とは同期しません' : session ? (linkStatus === 'connected' ? '同一ブラウザの合成会議と接続中' : '未接続 · 操作タブから開き直してください') : '固定合成データの表示例 · 他タブ・端末とは同期しません'}{camera && ` · ${densityLabels[level]}`}</p>
+      <header><strong>{live ? '会議支援' : '会議支援 / 架空の交流会'}</strong><span>{currentBoard.state} · 更新 {currentBoard.updated}</span></header>
+      <p className="board-notice">{live ? '会議の共有情報 · 同一タブ表示' : embedded ? '同一タブの合成会議 · 別端末とは同期しません' : session ? (linkStatus === 'connected' ? '同一ブラウザの合成会議と接続中' : '未接続 · 操作タブから開き直してください') : '固定合成データの表示例 · 他タブ・端末とは同期しません'}{camera && ` · ${densityLabels[level]}`}</p>
       <div className="board-grid">
-        <section className="board-section board-topic"><h2>現在の話題</h2><h1>{currentBoard.topic}</h1><p>{currentBoard.summary}</p></section>
+        <section className="board-section board-topic"><h2>{live ? '現在の話題（AI推定）' : '現在の話題'}</h2><h1>{currentBoard.topic}</h1><p>{currentBoard.summary}</p></section>
         {list('アジェンダ', currentBoard.agenda)}{list('直近のタイムライン', currentBoard.timeline)}
         {list('決定事項', currentBoard.decisions)}{list('未解決事項', currentBoard.issues)}{list('ToDo · 担当 · 期限', currentBoard.todos)}
       </div>
