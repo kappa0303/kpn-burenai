@@ -113,3 +113,21 @@ export function rollingRealAiBudget(store: Store, clock: () => number, limit: nu
     }
   };
 }
+
+// Read-only operator view; amounts are conservative application estimates,
+// not a replacement for the provider and Cloud Billing invoices.
+export async function realAiBudgetSummary(store: Store, clock: () => number, limit: number) {
+  if (!validAmount(limit) || limit === 0 || limit > 300_000_000) throw new Error('invalid-budget-configuration');
+  const time = clock();
+  if (!Number.isFinite(time)) throw new Error('invalid-clock');
+  const month = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', timeZone: 'Asia/Tokyo' }).format(new Date(time));
+  const globalKey = 'realaiglobal/current', monthKey = `realaimonths/${month}`;
+  return store.transact([globalKey, monthKey], records => {
+    const global = (records.get(globalKey) ?? { held: 0, limit }) as { held: number; limit: number };
+    const current = (records.get(monthKey) ?? { spent: 0 }) as { spent: number };
+    if (global.limit !== limit || !validAmount(global.held) || !validAmount(current.spent) ||
+        global.held + current.spent > limit) throw new Error('invalid-budget-state');
+    return { value: { month, limit, held: global.held, estimatedSpent: current.spent,
+      remaining: limit - global.held - current.spent } };
+  });
+}

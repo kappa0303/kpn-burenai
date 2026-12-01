@@ -10,13 +10,15 @@ const costLabels: Record<string, string> = {
 };
 type Reservation = { status: string; rateVersion: string; maximum: number; actual: number | null;
   month: string; usageMonth: string | null; billingMonth: string | null; review: boolean; evidence: string | null };
+type RealAi = { month: string; limit: number; held: number; estimatedSpent: number; remaining: number };
+type OperatorBudget = BudgetSummary & { realAi?: RealAi };
 type Deletion = { complete: number; queued: number; failed: number; leased: number; retry: number; credentialsDue: number; credentialsReaped: number; overdue: number; indexing: boolean; worker: string };
 const yen = (micro: number) => new Intl.NumberFormat('ja-JP', {
   style: 'currency', currency: 'JPY', maximumFractionDigits: 6
 }).format(micro / 1_000_000);
 
 export function Operator({ csrf, close }: { csrf: string; close: () => void }) {
-  const [report, setReport] = useState<{ budget: BudgetSummary; deletion: Deletion }>();
+  const [report, setReport] = useState<{ budget: OperatorBudget; deletion: Deletion }>();
   const [notice, setNotice] = useState('');
   const [roomId, setRoomId] = useState('');
   const [busy, setBusy] = useState(false);
@@ -29,7 +31,7 @@ export function Operator({ csrf, close }: { csrf: string; close: () => void }) {
       const options = { signal: controller.signal };
       try {
         const [budget, deletion] = await Promise.all([
-          api<BudgetSummary>('/admin/budget', options), api<Deletion>('/admin/deletion', options)
+          api<OperatorBudget>('/admin/budget', options), api<Deletion>('/admin/deletion', options)
         ]);
         if (!controller.signal.aborted) setReport({ budget, deletion });
       } catch (error) {
@@ -89,9 +91,16 @@ export function Operator({ csrf, close }: { csrf: string; close: () => void }) {
   const deletion = report?.deletion;
   return <main className="entrance">
     <h1>運用管理</h1>
-    <p>合成利用量による試算です。実際のクラウド請求額は含みません。</p>
-    {budget && <section className="section">
-      <h2>予算とAI利用状況 {budget.month}</h2>
+    <p>表示額は試算です。Cloud Run・Firestoreなどを含む請求額はCloud Billingで確認してください。</p>
+    {budget?.realAi && <section className="section">
+      <h2>実AIの利用枠 {budget.realAi.month}</h2>
+      <dl>{Object.entries({ 上限: budget.realAi.limit, 使用額の保守的な見積: budget.realAi.estimatedSpent,
+        予約・未確定: budget.realAi.held, 残り: budget.realAi.remaining }).map(([label, value]) =>
+        <div key={label}><dt>{label}</dt><dd>{yen(value)}</dd></div>)}</dl>
+      <p>実請求とは一致しない場合があります。未確定分は確認されるまで枠に残ります。</p>
+    </section>}
+    {budget && !budget.realAi && <section className="section">
+      <h2>既存台帳の利用状況 {budget.month}</h2>
       {budget.migrating ? <>
         <p>旧台帳の移管が必要です。新規AI処理を停止しています。</p>
         <button disabled={busy} onClick={() => void reconcile('migrate')}>旧台帳を100件ずつ移管</button>

@@ -44,3 +44,25 @@ test('rolling budget carries unresolved reservations across JST month changes an
   assert.equal(await ledger.reserve('other', 30), true);
   assert.equal(await ledger.reserve('overflow', 1), false);
 });
+
+test('operator budget view exposes real estimates only to the operator', async () => {
+  const { coreServer } = await import('../apps/api/src/core/http');
+  const { phaseOneFixture, verifySynthetic } = await import('./p1-fixture');
+  const fixture = await phaseOneFixture();
+  const { rollingRealAiBudget } = await import('../apps/api/src/core/real-ai-budget');
+  const ledger = rollingRealAiBudget(fixture.store, fixture.clock, 100);
+  assert.equal(await ledger.reserve('request', 60), true);
+  await ledger.settle('request', { kind: 'known', micros: 20 });
+  const server = coreServer(fixture.store, { clock: fixture.clock, account: verifySynthetic,
+    realBudgetLimit: 100, autoMaintenance: false, log: () => undefined }).listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/admin/budget`;
+    const read = (credential: string) => fetch(url, { headers: { Cookie: `kpn_local_session=${credential}` } });
+    assert.equal((await read(fixture.host.credential)).status, 403);
+    const result = await read(fixture.operator.credential);
+    assert.equal(result.status, 200);
+    const body = await result.json() as { realAi: { limit: number; held: number; estimatedSpent: number; remaining: number } };
+    assert.deepEqual({ ...body.realAi, month: undefined }, { month: undefined, limit: 100, held: 0, estimatedSpent: 20, remaining: 80 });
+  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});

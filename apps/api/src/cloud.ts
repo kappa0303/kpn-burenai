@@ -35,5 +35,6 @@ export function cloudServer(config: CloudConfig) {
   // Cloud Run can pause between requests. A protected external scheduler
   // invokes maintenance; a one-second in-process poll would add avoidable reads.
   return coreServer(store, { clock, account, providers, autoMaintenance: false, webOrigin: 'https://kpn-burenai.web.app',
-    secureCookies: true, captureExtensionId: config.captureExtensionId, maintenanceToken: config.maintenanceToken });
+    secureCookies: true, captureExtensionId: config.captureExtensionId, maintenanceToken: config.maintenanceToken,
+    realBudgetLimit: config.aiBudgetMicros });
 }

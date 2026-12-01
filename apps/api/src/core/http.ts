@@ -6,6 +6,7 @@ import type { Clock } from '@kpn/contracts';
 import { safeLog } from '../http';
 import type { SafeLogger } from '../http';
 import { privateMeetingAi } from './ai-private';
+import { realAiBudgetSummary } from './real-ai-budget';
 import { sharedMeetingAi } from './ai-shared';
 import { captionService } from './captions';
 import { recoveryIsolationKey } from './recovery';
@@ -75,12 +76,12 @@ function send(response: ServerResponse, status: number, data: object) {
 
 export function coreServer(store: Store, {
   clock = Date.now, account = emulatorAccount, log = safeLog, autoMaintenance = true, privateSaveMs = 300_000,
-  syntheticExtension = false, isolatedRecovery = false, providers, webOrigin = localOrigin, secureCookies = false, captureExtensionId, maintenanceToken
+  syntheticExtension = false, isolatedRecovery = false, providers, webOrigin = localOrigin, secureCookies = false, captureExtensionId, maintenanceToken, realBudgetLimit
 }: {
   clock?: Clock; account?: VerifyAccount; log?: SafeLogger; autoMaintenance?: boolean; privateSaveMs?: number;
   syntheticExtension?: boolean; isolatedRecovery?: boolean;
   providers?: { private: MeetingPrivateProvider; shared: MeetingSharedProvider };
-  webOrigin?: string; secureCookies?: boolean; captureExtensionId?: string; maintenanceToken?: string;
+  webOrigin?: string; secureCookies?: boolean; captureExtensionId?: string; maintenanceToken?: string; realBudgetLimit?: number;
 } = {}) {
   const origin = webOrigin;
   if (origin !== localOrigin && (!secureCookies || origin !== 'https://kpn-burenai.web.app')) {
@@ -234,7 +235,11 @@ export function coreServer(store: Store, {
         recovery: 'normal-synthetic', indexing: ledgerIndexing || legacySessionsPending };
       if (room?.[2] === 'minutes' && !url.search) return minutes.access(room[1]!, identity(request, cookie), 'read');
       if (reservation && !url.search) return lifecycle.budget(identity(request, cookie), 'lookup', reservation[1]);
-      if (path === '/api/admin/budget') return lifecycle.budget(identity(request, cookie), 'view');
+      if (path === '/api/admin/budget') {
+        const budget = await lifecycle.budget(identity(request, cookie), 'view');
+        if (realBudgetLimit === undefined) return budget;
+        return { ...budget, realAi: await realAiBudgetSummary(store, clock, realBudgetLimit) };
+      }
       if (room && (room[2] === 'status' || room[2] === 'snapshot' || room[2] === 'sync')) {
         const asOf = url.searchParams.getAll(room[2] === 'snapshot' ? 'page' : 'after');
         if (room[2] === 'sync' ? asOf.length !== 1 || url.searchParams.size !== 1 : room[2] === 'snapshot' ? url.searchParams.size !== asOf.length || asOf.length > 1 : url.searchParams.size !== 0) {
