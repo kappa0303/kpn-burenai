@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { memoryStore } from '../apps/api/src/core/store';
+import { realAiBudget } from '../apps/api/src/core/real-ai-budget';
+
+test('concurrent real AI reservations cannot exceed monthly limit', async () => {
+  const ledger = realAiBudget(memoryStore(), '2026-12', 500);
+  const results = await Promise.all(Array.from({ length: 12 }, (_, i) => ledger.reserve(`r${i}`, 100)));
+  assert.equal(results.filter(Boolean).length, 5);
+  assert.equal(await ledger.reserve('r0', 1), false);
+  await ledger.settle('r0', { kind: 'known', micros: 30 });
+  assert.equal(await ledger.reserve('next', 70), true);
+  assert.equal(await ledger.reserve('over', 1), false);
+});
+test('unknown cost holds reservation until exact reconciliation; duplicate settlements fail', async () => {
+  const ledger = realAiBudget(memoryStore(), '2026-12', 100);
+  assert.equal(await ledger.reserve('r', 100), true);
+  await ledger.settle('r', { kind: 'unknown' });
+  assert.equal(await ledger.reserve('other', 1), false);
+  await assert.rejects(ledger.settle('r', { kind: 'known', micros: 101 }));
+  await ledger.settle('r', { kind: 'known', micros: 70 });
+  await assert.rejects(ledger.settle('r', { kind: 'known', micros: 0 }));
+  assert.equal(await ledger.reserve('other', 30), true);
+});
+test('invalid configuration and changing a configured monthly limit fail closed', async () => {
+  const store = memoryStore();
+  assert.throws(() => realAiBudget(store, '2026-13', 100));
+  assert.throws(() => realAiBudget(store, '2026-12', 500_000_001));
+  assert.equal(await realAiBudget(store, '2026-12', 100).reserve('r', 20), true);
+  await assert.rejects(realAiBudget(store, '2026-12', 200).reserve('other', 10));
+});
