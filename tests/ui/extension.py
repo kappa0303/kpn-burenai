@@ -246,10 +246,10 @@ def main():
                 assert diagnostics(ext)["retries"] == 1
             guest = guests[1]
             open_controls(guest)
-            expect(guest.get_by_role("heading", name="Phase 5A 合成字幕接続")).to_have_count(0)
+            expect(guest.get_by_role("heading", name="字幕取得の接続")).to_have_count(0)
             expect(guest.get_by_label("指定担当者に渡すペアコード")).to_have_count(0)
             open_controls(guests[0])
-            expect(guests[0].get_by_role("heading", name="Phase 5A 合成字幕接続")).to_be_visible()
+            expect(guests[0].get_by_role("heading", name="字幕取得の接続")).to_be_visible()
             guest.bring_to_front()
             guest.get_by_text("Phase 1 の字幕を確認", exact=False).click()
             expect(guest.get_by_text("訂正します。合成会議の会場は第二会議室です。")).to_be_visible(timeout=22_000)

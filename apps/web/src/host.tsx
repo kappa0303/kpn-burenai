@@ -31,8 +31,8 @@ function CaptureControls({ room, status, summary }: {
     return () => clearTimeout(timer);
   }, [pair]);
   return <section className="flow">
-    <h3>Phase 5A 合成字幕接続</h3>
-    <p>合成データ専用 ・ 会議 ID <code>{summary.roomId}</code> ・ 取得世代 {summary.generation} ・ 同意版 {summary.consentVersion}</p>
+    <h3>字幕取得の接続</h3>
+    <p>会議 ID <code>{summary.roomId}</code> ・ 取得世代 {summary.generation} ・ 同意版 {summary.consentVersion}</p>
     <p role="status">{room.connection !== 'online' ? '接続状態を確認できません' : summary.capturing ? '取得リース有効' :
       summary.state !== 'active' || capture?.claimed ? '停止中・再ペアリングには会議を再開して新世代を発行' : '接続待ち'}</p>
     {capture?.leaseUntil && <p>リース期限 {new Date(capture.leaseUntil).toLocaleTimeString('ja-JP')}</p>}
@@ -79,7 +79,7 @@ export function RoomControls({ room, status, summary, readOnly = false }: {
   return <details className="section controls" open={summary.state === 'prepared' || summary.state === 'paused' ? true : undefined}>
     <summary>{host ? '主催者操作・同意' : '本人の同意・退出'}</summary>
     {!afterMeeting && <>
-      <p>取得・利用・保存方針の説明を確認し、Meetにいる方全員と同意を確認してください。同意には、終了後の共有議事録を合成環境のMock AIで下書きする用途を含みます。Meetへの入退室は自動検知されません。</p>
+      <p>取得・利用・保存方針の説明を確認し、Meetにいる方全員と同意を確認してください。AIを使用する場合は字幕や質問の外部送信、事業者側の保持条件、終了後の議事録作成についても説明してください。Meetへの入退室は自動検知されません。</p>
       <ul className="plain">
         <li>本人の同意{"　"}{summary.myConsent ? '同意済み' : '同意が必要'}</li>
         <li>全員の同意{"　"}{summary.allConsented ? '確認済み' : '確認待ち'}</li>
