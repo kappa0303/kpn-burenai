@@ -13,9 +13,9 @@ test('R10/R16 ポップアップの同意、最小権限、停止後のローカ
   const manifest = JSON.parse(manifestSource);
   assert.equal(manifest.manifest_version, 3);
   assert.deepEqual(manifest.permissions, ['activeTab', 'scripting']);
-  assert.deepEqual(manifest.host_permissions, ['http://127.0.0.1/*']);
+  assert.deepEqual(manifest.host_permissions, ['http://127.0.0.1/*', 'https://kpn-burenai.web.app/*']);
   assert.equal(manifest.content_scripts, undefined);
-  assert.match(manifest.content_security_policy.extension_pages, /connect-src http:\/\/127\.0\.0\.1:8787;/);
+  assert.match(manifest.content_security_policy.extension_pages, /connect-src http:\/\/127\.0\.0\.1:8787 https:\/\/kpn-burenai\.web\.app;/);
 
   const { window } = new JSDOM(html, { runScripts: 'outside-only' });
   try {

@@ -214,7 +214,7 @@ export function roomService(store: Store, clock: Clock, verifyAccount: VerifyAcc
         caller(records, room, identity, now, false);
         lastReceiptSeq = sequence?.highest || null;
       }
-      const summary = { roomId, title: room.title, state: room.state, version: room.version, endedAt: room.endedAt, expiresAt: ledger.expires,
+      const summary = { roomId, title: room.title, state: room.state, version: room.version, startedAt: room.startedAt ?? null, endedAt: room.endedAt, expiresAt: ledger.expires,
         privateSaveDeadline: room.endedAt === null ? null : room.endedAt + privateSaveMs,
         generation: room.generation, consentVersion: room.consentVersion,
         explained: room.explainedVersion === room.consentVersion,

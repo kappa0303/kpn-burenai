@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Summary, Status } from './room';
 import type { useRoom } from './use-room';
+import { AiConsentNotice } from './ai-consent-notice';
 
 export const stateLabels = {
   prepared: '準備中', active: '会議中', paused: '一時停止中', ended: '終了', quarantined: '隔離・利用不可'
@@ -31,8 +32,8 @@ function CaptureControls({ room, status, summary }: {
     return () => clearTimeout(timer);
   }, [pair]);
   return <section className="flow">
-    <h3>Phase 5A 合成字幕接続</h3>
-    <p>合成データ専用 ・ 会議 ID <code>{summary.roomId}</code> ・ 取得世代 {summary.generation} ・ 同意版 {summary.consentVersion}</p>
+    <h3>字幕取得の接続</h3>
+    <p>会議 ID <code>{summary.roomId}</code> ・ 取得世代 {summary.generation} ・ 同意版 {summary.consentVersion}</p>
     <p role="status">{room.connection !== 'online' ? '接続状態を確認できません' : summary.capturing ? '取得リース有効' :
       summary.state !== 'active' || capture?.claimed ? '停止中・再ペアリングには会議を再開して新世代を発行' : '接続待ち'}</p>
     {capture?.leaseUntil && <p>リース期限 {new Date(capture.leaseUntil).toLocaleTimeString('ja-JP')}</p>}
@@ -79,7 +80,8 @@ export function RoomControls({ room, status, summary, readOnly = false }: {
   return <details className="section controls" open={summary.state === 'prepared' || summary.state === 'paused' ? true : undefined}>
     <summary>{host ? '主催者操作・同意' : '本人の同意・退出'}</summary>
     {!afterMeeting && <>
-      <p>取得・利用・保存方針の説明を確認し、Meetにいる方全員と同意を確認してください。同意には、終了後の共有議事録を合成環境のMock AIで下書きする用途を含みます。Meetへの入退室は自動検知されません。</p>
+      <AiConsentNotice />
+      <p>Meetへの入退室は自動検知されません。全員への説明と同意を確認してください。</p>
       <ul className="plain">
         <li>本人の同意{"　"}{summary.myConsent ? '同意済み' : '同意が必要'}</li>
         <li>全員の同意{"　"}{summary.allConsented ? '確認済み' : '確認待ち'}</li>
@@ -146,15 +148,6 @@ export function RoomControls({ room, status, summary, readOnly = false }: {
           <label>会議名<input value={title} required maxLength={170} readOnly={readOnly} onChange={event => setTitle(event.target.value)} /></label>
           <button disabled={disabled || !title.trim()}>会議名を更新</button>
         </form>
-        <div className="actions">
-          {summary.state !== 'active' && <button type="button" className="primary"
-            disabled={disabled || !summary.allConsented || !summary.explained || !status.capturerId}
-            onClick={() => void room.act('state', { action: summary.state === 'prepared' ? 'start' : 'resume' })}>
-            {summary.state === 'prepared' ? '会議を開始' : '会議を再開'}</button>}
-          {summary.state === 'active' && <button type="button" disabled={disabled}
-            onClick={() => void room.act('state', { action: 'pause' })}>一時停止</button>}
-          <button type="button" disabled={disabled} onClick={() => setConfirm('end')}>会議を終了</button>
-        </div>
       </>}
       {afterMeeting && <button type="button" disabled={disabled} onClick={() => setConfirm('delete')}>データの削除を要求</button>}
       {confirm && <Confirmation title={confirm === 'end' ? '会議を終了しますか？' : 'データの削除を要求しますか？'}

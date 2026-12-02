@@ -2,6 +2,7 @@ const get = id => document.getElementById(id);
 const consent = get('consent');
 const start = get('start');
 const stop = get('stop');
+const live = get('live');
 const save = get('export');
 const structureSave = get('structure');
 const diagnosticSave = get('diagnostics');
@@ -26,7 +27,8 @@ const issues = {
   'not-meeting': 'Meet 会議のタブで開いてください。',
   'page-changed': 'ページが変わりました。次の会議ではタブを再読み込みしてください。',
   'extension-changed': '拡張が無効化または更新されました。Meet タブを再読み込みしてください。',
-  'capture-error': '字幕取得中にエラーが発生しました。'
+  'capture-error': '字幕取得中にエラーが発生しました。',
+  'delivery-error': '会議への配送を確認できないため停止しました。'
 };
 
 const blockedIssues = new Set(['page-changed', 'capacity', 'extension-changed']);
@@ -58,6 +60,7 @@ function controls() {
   consent.disabled = busy || connectionLost || !supported || Boolean(state?.active) || blockedIssues.has(state?.issue);
   structureSave.disabled = busy || connectionLost || !supported || Boolean(state?.active) || ['page-changed', 'extension-changed'].includes(state?.issue);
   stop.disabled = busy || (!state?.active && !connectionLost);
+  live.disabled = busy || connectionLost || !state?.active || !documentId;
   save.disabled = busy || connectionLost || state?.active || !state?.count;
   diagnosticSave.disabled = busy || connectionLost || !state;
 }
@@ -146,7 +149,11 @@ async function run(command) {
   actionVersion++;
   controls();
   try {
-    if (command === 'start') {
+    if (command === 'live') {
+      const result = await chrome.runtime.sendMessage({ command: 'live-bind', tabId, documentId, address: tabAddress, confirmed: true });
+      if (!result?.accepted) throw new Error('live unavailable');
+      get('notice').textContent = 'ペアリング済みの会議へ送信中。接続後の新しい字幕から送ります。';
+    } else if (command === 'start') {
       await bindDocument();
       renderResponse(await send(command, { consent: true, expectedAddress: tabAddress }));
     } else if (command === 'stop') {
@@ -179,6 +186,7 @@ async function run(command) {
 consent.addEventListener('change', controls);
 start.addEventListener('click', () => run('start'));
 stop.addEventListener('click', () => run('stop'));
+live.addEventListener('click', () => run('live'));
 save.addEventListener('click', () => run('export'));
 structureSave.addEventListener('click', () => run('structure'));
 diagnosticSave.addEventListener('click', () => run('diagnostics'));

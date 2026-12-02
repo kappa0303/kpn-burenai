@@ -13,6 +13,7 @@ jobs:
       emulator: ${{ steps.filter.outputs.emulator }}
       browser: ${{ steps.filter.outputs.browser }}
       extension: ${{ steps.filter.outputs.extension }}
+      cloud: ${{ steps.filter.outputs.cloud }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,11 +26,18 @@ jobs:
         shell: bash
         run: |
           if [[ "$EVENT_NAME" != "pull_request" ]]; then
-            printf 'core=true\nemulator=true\nbrowser=true\nextension=true\n' >> "$GITHUB_OUTPUT"
+            printf 'core=true\nemulator=true\nbrowser=true\nextension=true\ncloud=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git diff --name-only --no-renames -z "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/changed-paths"
           bash scripts/ci/classify.sh < "$RUNNER_TEMP/changed-paths" >> "$GITHUB_OUTPUT"
+          cloud=false
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              apps/api/*|packages/*|Dockerfile.cloud|.dockerignore|package.json|package-lock.json|tsconfig.json|.github/workflows/mvp-p0.yml) cloud=true ;;
+            esac
+          done < "$RUNNER_TEMP/changed-paths"
+          printf 'cloud=%s\n' "$cloud" >> "$GITHUB_OUTPUT"
   foundation:
     needs: changes
     if: needs.changes.outputs.core == 'true'
@@ -123,3 +131,12 @@ jobs:
       - run: pip install playwright==1.58.0 && python -m playwright install --with-deps chromium
       - name: Run Chromium MV3 in the selected synthetic environment
         run: tests/ui/run-extension.sh "${{ matrix.backend }}" --participants "${{ matrix.participants }}"
+  cloud-image:
+    needs: changes
+    if: needs.changes.outputs.cloud == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build cloud API container without deploying
+        run: docker build -f Dockerfile.cloud -t kpn-cloud-api-check .

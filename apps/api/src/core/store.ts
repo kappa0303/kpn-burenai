@@ -1,4 +1,4 @@
-import type { HostSession, Ledger, Tombstone } from './models';
+import type { HostSession, Ledger, Room, Tombstone } from './models';
 import type { CaptionHead } from './caption-storage';
 import { assertLocalEnvironment, local } from '../local-config';
 
@@ -110,7 +110,6 @@ export function memoryStore(): Store {
   };
 }
 
-const database = `projects/${local.projectId}/databases/(default)/documents`;
 type FirestoreDocument = { name: string; fields?: { payload?: { stringValue?: string }; sessionDue?: { integerValue?: string }; deletionDue?: { integerValue?: string }; deletedAt?: { integerValue?: string } } };
 function decode(document: FirestoreDocument): unknown {
   const encoded = document.fields?.payload?.stringValue;
@@ -122,21 +121,42 @@ class StorageError extends Error {
   constructor(readonly retryable: boolean) { super('storage-failure'); }
 }
 
-async function rpc(operation: string, body: object, parent = database) {
-  const response = await fetch(`http://${local.firestoreHost}/v1/${parent}:${operation}`, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner' },
-    body: JSON.stringify(body)
-  });
-  if (!response.ok) {
-    const error = await response.json().catch(() => null) as { error?: { status?: string } } | null;
-    throw new StorageError(error?.error?.status === 'ABORTED');
-  }
-  return response.json();
-}
+type FirestoreTransport = (path: string, init: RequestInit) => Promise<Response>;
 
 export function firestoreStore(): Store {
   assertLocalEnvironment(process.env);
+  return makeFirestoreStore(local.projectId, (path, init) => fetch(`http://${local.firestoreHost}/v1/${path}`, {
+    ...init, headers: { ...init.headers, Authorization: 'Bearer owner' }
+  }));
+}
+
+// Cloud access is opt-in; no production credentials are read by the emulator.
+// The caller must obtain a narrowly scoped OAuth token from its runtime identity.
+export function cloudFirestoreStore(options: { projectId: string; accessToken: () => Promise<string>; transport?: typeof fetch }): Store {
+  if (options.projectId !== 'kpn-burenai') throw new Error('invalid-firestore-project');
+  const transport = options.transport ?? fetch;
+  return makeFirestoreStore(options.projectId, async (path, init) => {
+    const token = await options.accessToken();
+    if (!token || /[\r\n]/.test(token)) throw new Error('invalid-firestore-credential');
+    return transport(`https://firestore.googleapis.com/v1/${path}`, {
+      ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` }
+    });
+  });
+}
+
+function makeFirestoreStore(projectId: string, request: FirestoreTransport): Store {
+  const database = `projects/${projectId}/databases/(default)/documents`;
+  async function rpc(operation: string, body: object, parent = database) {
+    const response = await request(`${parent}:${operation}`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => null) as { error?: { status?: string } } | null;
+      throw new StorageError(error?.error?.status === 'ABORTED');
+    }
+    return response.json();
+  }
   function queryFor({ collection, field, op, at }: RetentionQuery) {
     return { from: [{ collectionId: collection }],
       where: { fieldFilter: { field: { fieldPath: field }, op, value: { integerValue: String(at) } } } };
@@ -153,8 +173,8 @@ export function firestoreStore(): Store {
     if (collection === 'sessions') query.append('mask.fieldPaths', 'sessionDue');
     else for (const field of ['deletedAt', 'deletionDue']) query.append('mask.fieldPaths', field);
     if (cursor) query.set('pageToken', cursor);
-    const response = await fetch(`http://${local.firestoreHost}/v1/${database}/${collection}?${query}`, {
-      redirect: 'error', signal: AbortSignal.timeout(5000), headers: { Authorization: 'Bearer owner' }
+    const response = await request(`${database}/${collection}?${query}`, {
+      redirect: 'error', signal: AbortSignal.timeout(5000)
     });
     if (!response.ok) throw new StorageError(false);
     const page = await response.json() as { documents?: FirestoreDocument[]; nextPageToken?: string };
@@ -230,7 +250,28 @@ export function firestoreStore(): Store {
               return [[key, keysOnly ? undefined : decode(document)]];
             }));
           };
-          const { value, writes } = await run(await get(keys), { get, page });
+          const initial = await get(keys);
+          const { value, writes } = await run(initial, { get, page });
+          // A room cannot be ended after its current ledger expiry: before end,
+          // expiry + 7 days is therefore a conservative upper bound on the
+          // eventual end + 7 days. Never TTL the independent ledger itself.
+          const roomIds = new Set(Object.entries(writes ?? {}).flatMap(([key, record]) => {
+            if (record === null) return [];
+            const match = /^(?:rooms|meetingai|minutes)\/([A-Za-z0-9_-]{1,128})(?:\/captionsplit\/[A-Za-z0-9_-]{1,128})?$/.exec(key);
+            return match ? [match[1]!] : [];
+          }));
+          const needed = [...roomIds].flatMap(id => [`rooms/${id}`, `ledgers/${id}`])
+            .filter(key => !initial.has(key) && !(key in (writes ?? {})));
+          const additional = await get(needed);
+          const data = (key: string) => key in (writes ?? {}) ? writes![key] : initial.has(key) ? initial.get(key) : additional.get(key);
+          const expiryByRoom = new Map<string, number>();
+          for (const id of roomIds) {
+            const room = data(`rooms/${id}`) as Room | undefined | null;
+            const ledger = data(`ledgers/${id}`) as Ledger | undefined | null;
+            if (!room || !ledger || ledger.deleted || !Number.isSafeInteger(ledger.expires) || ledger.expires <= 0) continue;
+            const expires = ledger.expires + (room.state === 'ended' ? 0 : 7 * 24 * 60 * 60 * 1000);
+            if (Number.isSafeInteger(expires) && expires <= 253402300799999) expiryByRoom.set(id, expires);
+          }
           const mutations = Object.entries(writes ?? {}).map(([key, record]) => {
             if (!reviewed.has(key)) throw new Error('unread-write');
             const name = `${database}/${key}`;
@@ -238,7 +279,12 @@ export function firestoreStore(): Store {
             const payload = JSON.stringify(record);
             if (Buffer.byteLength(payload) > 750_000) throw new Error('record-limit');
             const head = key.includes('/captionsplit/line-') ? record as CaptionHead : undefined;
+            const roomId = /^(?:rooms|meetingai|minutes)\/([A-Za-z0-9_-]{1,128})(?:\/captionsplit\/[A-Za-z0-9_-]{1,128})?$/.exec(key)?.[1];
+            const expiry = key.startsWith('sessions/') ? (record as HostSession).expires : roomId ? expiryByRoom.get(roomId) : undefined;
+            const sessionTtl = Number.isSafeInteger(expiry) && expiry! > 0 && expiry! <= 253402300799999
+              ? { timestampValue: new Date(expiry!).toISOString() } : undefined;
             return { update: { name, fields: { payload: { stringValue: payload },
+              ...(sessionTtl && { ttlExpireAt: sessionTtl }),
               ...Object.fromEntries(Object.entries(retentionFields(key, record))
                 .filter(([, value]) => Number.isSafeInteger(value))
                 .map(([field, value]) => [field, { integerValue: String(value) }])),

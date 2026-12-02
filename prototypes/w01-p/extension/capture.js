@@ -1,7 +1,13 @@
 (() => {
   if (globalThis.w01CaptureInstalled) return;
   globalThis.w01CaptureInstalled = true;
-  const captions = new W01Captions();
+  let liveBound = false;
+  const captions = new W01Captions({ onEvent: event => {
+    if (!liveBound) return;
+    chrome.runtime.sendMessage({ command: 'live-event', event }).then(result => {
+      if (!result?.accepted && liveBound) stop('delivery-error');
+    }, () => { if (liveBound) stop('delivery-error'); });
+  } });
   const runtimeId = chrome.runtime.id;
   const popupURL = chrome.runtime.getURL('popup.html');
   const retired = new WeakSet();
@@ -22,6 +28,10 @@
 
   function stop(code, detail = null) {
     layoutDetail = detail;
+    if (liveBound) {
+      liveBound = false;
+      void chrome.runtime.sendMessage({ command: 'live-stopped' }).catch(() => {});
+    }
     if (code !== 'stopped') failureSerial++;
     disconnect();
     captions.stop(code);
@@ -129,7 +139,22 @@
   addEventListener('pagehide', leave);
   addEventListener('popstate', leave);
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
-    if (sender?.id !== runtimeId || sender.url !== popupURL || sender.tab) return;
+    if (sender?.id !== runtimeId || sender.tab) return;
+    if (sender.url === chrome.runtime.getURL('background.js') && ['live-enable', 'live-disable'].includes(message?.command)) {
+      if (Object.keys(message).length !== 1) return;
+      if (message.command === 'live-disable') { liveBound = false; respond({ accepted: true }); return; }
+      if (!captions.active) return;
+      // Restart from a fresh baseline so old partial captions and sequence
+      // numbers cannot be mistaken for newly consented, paired input.
+      disconnect();
+      captions.stop();
+      start();
+      if (!captions.active || captions.seq !== 0) return;
+      liveBound = true;
+      respond({ accepted: true });
+      return;
+    }
+    if (sender.url !== popupURL) return;
     if (!message || typeof message !== 'object' || Array.isArray(message)) return;
     if (message.command === 'start') {
       if (message.consent !== true || message.expectedAddress !== location.href ||

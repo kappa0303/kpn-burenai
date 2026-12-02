@@ -8,7 +8,7 @@ import { channelName, encodeAgenda, parseSnapshot, validControl } from './demo-s
 import type { WireSnapshot } from './demo-sync';
 import { Meeting } from './meeting';
 import { DemoDisplay } from './demo-display';
-import type { Density, PublicBoard } from './demo-display';
+import type { Aspect, Density, PublicBoard } from './demo-display';
 import type { Summary, Status } from './room';
 import './style.css';
 
@@ -42,6 +42,7 @@ function Demo({ reset }: { reset: () => void }) {
   const sequence = useRef(0);
   const payload = useRef<{ stage: number; state: WireSnapshot['state']; agenda: number[]; updatedAt: number } | undefined>(undefined);
   const [mode, setMode] = useState<'operation' | 'shared' | 'camera'>('operation');
+  const [aspect, setAspect] = useState<Aspect>('16-9');
   const [density, setDensity] = useState<Density>('standard');
   const [agendaProjection, setAgendaProjection] = useState<string[]>([]);
   const [operationNode] = useState(() => document.createElement('div'));
@@ -152,19 +153,16 @@ function Demo({ reset }: { reset: () => void }) {
   const publicBoard: PublicBoard = {
     topic: projection.topic, summary: projection.summary, state: stateLabel[summary.state],
     updated: new Date(updatedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-    agenda: agendaProjection, timeline: projection.timeline.slice(-3).reverse().map(item => `${item.stage + 1} · ${item.title}（第${item.version}版）`),
+    agenda: agendaProjection, timeline: projection.timeline.slice(0, -1).slice(-3).reverse().map(item => `${item.title} · ${item.summary}`),
     decisions: projection.decisions, issues: projection.issues, todos: projection.todos, confirmedPosts: []
   };
   const operation = <>
     <aside className="demo-banner" aria-label="デモの制約">
       <strong>固定合成データ · Mock AI</strong>
-      <details><summary>デモの制約と安全上の案内</summary>
-        <p>固定合成データの模擬です。同じブラウザの別タブへ公開用情報だけを送ります。認証・保存・Meet接続はありません。実際の会議情報を入力しないでください。</p>
-        <p>複数端末同期、実会議・字幕入力、認証、同意証跡、永続保存、資料アップロード、AIサービス、本番DB、実際の権限・削除保証は未対応です。</p>
-      </details>
     </aside>
-    <section className="demo-progress" aria-label="合成デモの進行">
-      <strong>合成デモの進行</strong> <span>展開 {state.stage + 1} / {scenario.length}</span>
+    <Meeting room={room} agendaSeed={['会場を決める', '参加費を決める']} displayName="合成話者A" createAdapter={createAdapter} demoMode elapsedSeconds={elapsed} onDemoModeChange={setMode} onPublicAgendaChange={setAgendaProjection} demoSession={session} demoControls={<>
+    <details className="demo-progress" aria-label="合成デモの進行">
+      <summary>デモ進行操作 · 展開 {state.stage + 1} / {scenario.length}</summary>
       <p>自動進行は12秒ごと。会議の一時停止中・終了後は進みません。</p>
       <div className="demo-progress-actions">
         {summary.state === 'prepared' && <button type="button" disabled={!summary.allConsented || !summary.explained || !summary.myConsent} onClick={startInProgress}>進行中の合成会議を体験</button>}
@@ -172,19 +170,21 @@ function Demo({ reset }: { reset: () => void }) {
         <button type="button" aria-pressed={auto} onClick={() => setAuto(value => !value)}>{auto ? '自動進行を停止' : '自動進行を再開'}</button>
         <button type="button" onClick={() => { if (window.confirm('合成デモをリセットしますか？このタブのチャットや操作内容は消えます。')) reset(); }}>デモをリセット</button>
       </div>
-    </section>
-    <Meeting room={room} agendaSeed={['会場を決める', '参加費を決める']} displayName="合成話者A" createAdapter={createAdapter} demoMode elapsedSeconds={elapsed} onDemoModeChange={setMode} onPublicAgendaChange={setAgendaProjection} demoSession={session} />
+    </details>
+    <details><summary>デモの制約と安全上の案内</summary>
+      <p>固定合成データの模擬です。同じブラウザの別タブへ公開用情報だけを送ります。認証・保存・Meet接続はありません。実際の会議情報を入力しないでください。</p>
+      <p>複数端末同期、実会議・字幕入力、認証、同意証跡、永続保存、資料アップロード、AIサービス、本番DB、実際の権限・削除保証は未対応です。</p>
+    </details></>} />
   </>;
   return <>
     {mode === 'operation' ? <div key="operation" ref={host => { if (host && operationNode.parentNode !== host) host.appendChild(operationNode); }} /> :
       <div key="display" className={`demo-display-shell ${mode === 'camera' ? 'embedded-camera' : ''}`}>
-        <nav className="demo-display-toolbar" aria-label="表示モードの切替">
+        <DemoDisplay camera={mode === 'camera'} publicBoard={publicBoard} density={density} aspect={aspect} onDensity={setDensity} onAspect={setAspect} syncSession={session} navigation={
+          <nav className="board-navigation" aria-label="表示モードの切替">
           <button type="button" onClick={() => setMode('operation')}>操作画面に戻る</button>
           <button type="button" onClick={() => setMode(mode === 'camera' ? 'shared' : 'camera')}>{mode === 'camera' ? '共有表示' : 'カメラ表示'}</button>
-          {mode === 'camera' && <label>密度 <select aria-label="カメラ表示密度" value={density} onChange={event => setDensity(event.target.value as Density)}>
-            <option value="simple">簡潔</option><option value="standard">標準</option><option value="dense">高密度</option></select></label>}
         </nav>
-        <DemoDisplay camera={mode === 'camera'} publicBoard={publicBoard} density={density} embedded />
+        } embedded />
       </div>}
     {createPortal(operation, operationNode)}
   </>;

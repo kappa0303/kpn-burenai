@@ -1,0 +1,14 @@
+.git
+.github
+**/node_modules
+**/dist
+**/dist-demo
+.firebase
+.firebaserc
+.env*
+!.env.example
+.kpn-dev
+docs
+tests
+prototypes
+*.log

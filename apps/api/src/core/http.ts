@@ -6,6 +6,7 @@ import type { Clock } from '@kpn/contracts';
 import { safeLog } from '../http';
 import type { SafeLogger } from '../http';
 import { privateMeetingAi } from './ai-private';
+import { realAiBudgetSummary } from './real-ai-budget';
 import { sharedMeetingAi } from './ai-shared';
 import { captionService } from './captions';
 import { recoveryIsolationKey } from './recovery';
@@ -14,15 +15,16 @@ import { lifecycleService } from './lifecycle';
 import { minutesService } from './minutes';
 import type { Ledger, Room, RequestIdentity } from './models';
 import { roomService, schema, roomKeys, ledgerKey, roomKey, notify, stopCapture, invalidateConsent } from './rooms';
-import { emulatorAccount, Refused, reject } from './security';
+import { emulatorAccount, equal, Refused, reject } from './security';
 import type { VerifyAccount } from './security';
+import type { MeetingPrivateProvider, MeetingSharedProvider } from '@kpn/contracts';
 import type { Store } from './store';
 
-const origin = 'http://127.0.0.1:5173';
-const cookie = 'kpn_local_session';
+const localOrigin = 'http://127.0.0.1:5173';
+const localCookie = 'kpn_local_session';
 const maxBody = 65_536;
 
-function identity(request: IncomingMessage): RequestIdentity {
+function identity(request: IncomingMessage, cookie: string): RequestIdentity {
   const cookies = (request.headers.cookie ?? '').split(';').map(value => value.trim())
     .filter(value => value.startsWith(cookie + '='));
   const credential = cookies.length === 1 ? cookies[0]!.slice(cookie.length + 1) : '';
@@ -74,11 +76,28 @@ function send(response: ServerResponse, status: number, data: object) {
 
 export function coreServer(store: Store, {
   clock = Date.now, account = emulatorAccount, log = safeLog, autoMaintenance = true, privateSaveMs = 300_000,
-  syntheticExtension = false, isolatedRecovery = false
+  syntheticExtension = false, isolatedRecovery = false, providers, webOrigin = localOrigin, secureCookies = false, captureExtensionId, maintenanceToken, realBudgetLimit, realMinutesBudgetLimit
 }: {
   clock?: Clock; account?: VerifyAccount; log?: SafeLogger; autoMaintenance?: boolean; privateSaveMs?: number;
   syntheticExtension?: boolean; isolatedRecovery?: boolean;
+  providers?: { private: MeetingPrivateProvider; shared: MeetingSharedProvider };
+  webOrigin?: string; secureCookies?: boolean; captureExtensionId?: string; maintenanceToken?: string; realBudgetLimit?: number; realMinutesBudgetLimit?: number;
 } = {}) {
+  const origin = webOrigin;
+  const hostingOrigin = origin === 'https://kpn-burenai.web.app' ||
+    /^https:\/\/kpn-burenai--[a-z0-9-]+-[a-z0-9]+\.web\.app$/.test(origin);
+  if (origin !== localOrigin && (!secureCookies || !hostingOrigin)) {
+    throw new Error('invalid-web-origin');
+  }
+  if (syntheticExtension && origin !== localOrigin) throw new Error('invalid-extension-configuration');
+  if (captureExtensionId && (origin === localOrigin || !/^[a-p]{32}$/.test(captureExtensionId))) {
+    throw new Error('invalid-extension-configuration');
+  }
+  if (maintenanceToken && (origin === localOrigin || !/^[A-Za-z0-9_-]{43,128}$/.test(maintenanceToken))) {
+    throw new Error('invalid-maintenance-configuration');
+  }
+  const cookieSecurity = secureCookies ? '; Secure' : '';
+  const cookie = origin === localOrigin ? localCookie : '__session';
   const rooms = roomService(store, clock, account, privateSaveMs, syntheticExtension);
   const captions = captionService(store, clock);
   const lifecycle = lifecycleService(store, clock);
@@ -87,9 +106,9 @@ export function coreServer(store: Store, {
   let legacySessionsPending = Boolean(store.listLegacySessions);
   let nextCredentialSweep = -Infinity;
   let credentialsReaped = 0;
-  const privateAi = privateMeetingAi(store, clock);
-  const sharedAi = sharedMeetingAi(store, clock);
-  const minutes = minutesService(store, clock);
+  const privateAi = privateMeetingAi(store, clock, providers?.private);
+  const sharedAi = sharedMeetingAi(store, clock, providers?.shared);
+  const minutes = minutesService(store, clock, providers?.shared);
   let checkedIsolation: Promise<boolean> | undefined;
   function isolated() {
     if (isolatedRecovery) return Promise.resolve(true);
@@ -105,10 +124,11 @@ export function coreServer(store: Store, {
   let ledgerIndexing = Boolean(store.listLegacySessions);
   let workerCursor: string | undefined;
   const tick = async () => {
-    if (ticking || !store.listLedgers) return;
+    if (ticking || !store.listLedgers) return false;
     ticking = true;
+    let failed = false;
     try {
-      if (await isolated()) return;
+      if (await isolated()) return false;
       if (clock() >= nextCredentialSweep) {
         nextCredentialSweep = clock() + 60_000;
         try {
@@ -119,7 +139,7 @@ export function coreServer(store: Store, {
             credentialCursor = migration.cursor;
             legacySessionsPending = Boolean(credentialCursor);
           }
-        } catch { log('unexpected-error'); }
+        } catch { failed = true; log('unexpected-error'); }
       }
       const page = await store.listLedgers(workerCursor);
       workerCursor = page.cursor;
@@ -163,16 +183,24 @@ export function coreServer(store: Store, {
           if (action === 'minutes') await minutes.process(roomId);
           if (action === 'periodic') await sharedAi.runPeriodic(roomId);
         } catch (error) {
+          failed = true;
           if (!(error instanceof Refused)) log('unexpected-error');
         }
       }
       if (!workerCursor) ledgerIndexing = false;
-    } catch { log('unexpected-error'); }
+      return !failed;
+    } catch { log('unexpected-error'); return false; }
     finally { ticking = false; }
   };
   const attempts = new Map<string, { until: number; count: number }>();
 
   async function route(request: IncomingMessage, response: ServerResponse): Promise<object> {
+    if (request.url === '/internal/maintenance' && request.method === 'POST' && maintenanceToken) {
+      const supplied = /^Bearer ([A-Za-z0-9_-]{43,128})$/.exec(request.headers.authorization ?? '')?.[1];
+      if (!supplied || !equal(supplied, maintenanceToken)) reject(403, 'forbidden');
+      if (!await tick()) reject(503, 'unavailable');
+      return { status: 'processed' };
+    }
     if (await isolated()) reject(503, 'unavailable');
     const target = request.url ?? '';
     if (!target.startsWith('/') || target.startsWith('//') || target.includes('\\')) reject(404, 'not-found');
@@ -181,16 +209,18 @@ export function coreServer(store: Store, {
     const room = /^\/api\/rooms\/([A-Za-z0-9_-]{1,128})\/([a-z-]+)$/.exec(path);
     const capture = /^\/api\/capture\/([A-Za-z0-9_-]{1,128})\/(claim|lease|rotate|batch)$/.exec(path);
     const requestedOrigin = request.headers.origin;
-    const extensionOrigin = syntheticExtension && request.socket.localAddress === '127.0.0.1' &&
-      request.socket.remoteAddress === '127.0.0.1' &&
-      typeof requestedOrigin === 'string' && /^chrome-extension:\/\/[a-p]{32}$/.test(requestedOrigin);
+    const extensionOrigin = typeof requestedOrigin === 'string' && (
+      Boolean(captureExtensionId && requestedOrigin === `chrome-extension://${captureExtensionId}`) ||
+      syntheticExtension && request.socket.localAddress === '127.0.0.1' && request.socket.remoteAddress === '127.0.0.1' &&
+        /^chrome-extension:\/\/[a-p]{32}$/.test(requestedOrigin));
     if (extensionOrigin && path === target && (capture || path === '/api/health')) {
       response.setHeader('Access-Control-Allow-Origin', requestedOrigin);
       response.setHeader('Vary', 'Origin');
     }
     if (request.method === 'GET' && target === '/api/health') {
       log('health');
-      return { status: 'ok', mode: 'local', ai: 'mock', ...(syntheticExtension && { extension: 'synthetic-p5a' }) };
+      return { status: 'ok', mode: origin === localOrigin ? 'local' : 'cloud', ai: providers ? 'configured' : 'mock',
+        ...(syntheticExtension ? { extension: 'synthetic-p5a' } : captureExtensionId ? { extension: 'paired' } : {}) };
     }
     if (request.method === 'OPTIONS' && capture && path === target) {
       if (!extensionOrigin || request.headers.cookie !== undefined ||
@@ -203,23 +233,28 @@ export function coreServer(store: Store, {
     const deletion = /^\/api\/admin\/deletion\/([A-Za-z0-9_-]{1,128})$/.exec(path);
     if (request.method === 'GET') {
       if (request.headers.origin && request.headers.origin !== origin) reject(403, 'forbidden');
-      if (path === '/api/admin/deletion') return { ...await lifecycle.report(identity(request)), credentialsReaped,
+      if (path === '/api/admin/deletion') return { ...await lifecycle.report(identity(request, cookie)), credentialsReaped,
         recovery: 'normal-synthetic', indexing: ledgerIndexing || legacySessionsPending };
-      if (room?.[2] === 'minutes' && !url.search) return minutes.access(room[1]!, identity(request), 'read');
-      if (reservation && !url.search) return lifecycle.budget(identity(request), 'lookup', reservation[1]);
-      if (path === '/api/admin/budget') return lifecycle.budget(identity(request), 'view');
+      if (room?.[2] === 'minutes' && !url.search) return minutes.access(room[1]!, identity(request, cookie), 'read');
+      if (reservation && !url.search) return lifecycle.budget(identity(request, cookie), 'lookup', reservation[1]);
+      if (path === '/api/admin/budget') {
+        const budget = await lifecycle.budget(identity(request, cookie), 'view');
+        if (realBudgetLimit === undefined) return budget;
+        return { ...budget, realAi: await realAiBudgetSummary(store, clock, realBudgetLimit),
+          ...(realMinutesBudgetLimit === undefined ? {} : { realAiMinutes: await realAiBudgetSummary(store, clock, realMinutesBudgetLimit, 'minutes') }) };
+      }
       if (room && (room[2] === 'status' || room[2] === 'snapshot' || room[2] === 'sync')) {
         const asOf = url.searchParams.getAll(room[2] === 'snapshot' ? 'page' : 'after');
         if (room[2] === 'sync' ? asOf.length !== 1 || url.searchParams.size !== 1 : room[2] === 'snapshot' ? url.searchParams.size !== asOf.length || asOf.length > 1 : url.searchParams.size !== 0) {
           reject(400, 'invalid-input');
         }
-        return rooms.view(room[1]!, identity(request), room[2], asOf[0]);
+        return rooms.view(room[1]!, identity(request, cookie), room[2], asOf[0]);
       }
       if (room && ['timeline', 'agenda', 'shared', 'ai-job', 'ai-limits'].includes(room[2]!)) {
         const action = room[2]!;
         const compact = action === 'timeline' && url.searchParams.get('view') === 'compact';
         if (url.searchParams.size !== (action === 'ai-job' || compact ? 1 : 0)) reject(400, 'invalid-input');
-        return sharedAi.read(room[1]!, identity(request), action, action === 'timeline' ? { compact } : { id: url.searchParams.get('id') });
+        return sharedAi.read(room[1]!, identity(request, cookie), action, action === 'timeline' ? { compact } : { id: url.searchParams.get('id') });
       }
       return reject(404, 'not-found');
     }
@@ -235,7 +270,7 @@ export function coreServer(store: Store, {
     attempts.set(rateKey, rate);
     // Private dispatch has its own handler and no shared AI entry point.
     if (room?.[2] === 'private') {
-      const actor = identity(request);
+      const actor = identity(request, cookie);
       return privateAi(room[1]!, actor, (await readJson(request)).data);
     }
     const { raw, data } = await readJson(request);
@@ -250,13 +285,13 @@ export function coreServer(store: Store, {
     }
     if (path === '/api/auth/login' || path === '/api/join') {
       const { credential, csrf, ...result } = path === '/api/join' ? await rooms.join(data) : await rooms.login(data);
-      response.setHeader('Set-Cookie', `${cookie}=${credential}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${path === '/api/join' ? 691200 : 28800}`);
+      response.setHeader('Set-Cookie', `${cookie}=${credential}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${path === '/api/join' ? 691200 : 28800}${cookieSecurity}`);
       return { ...result, csrf };
     }
-    const actor = identity(request);
+    const actor = identity(request, cookie);
     if (path === '/api/auth/logout') {
       const outcome = await rooms.logout(actor);
-      response.setHeader('Set-Cookie', `${cookie}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0`);
+      response.setHeader('Set-Cookie', `${cookie}=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0${cookieSecurity}`);
       return outcome;
     }
     if (path === '/api/rooms') return rooms.create(actor, data);

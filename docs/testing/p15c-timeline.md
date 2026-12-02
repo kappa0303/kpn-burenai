@@ -29,3 +29,38 @@
 [詳細](p15c-screenshots/dashboard-detail.png) / [コンパクト](p15c-screenshots/dashboard-compact.png) / [折りたたみ](p15c-screenshots/dashboard-collapsed.png) / [多数の話題](p15c-screenshots/many-topics.png) / [話題なし](p15c-screenshots/no-topics.png)
 
 `build:demo`、`typecheck`、`lint`、`git diff --check`、`node --import tsx --test tests/phase-two-ui.test.ts`（6件）成功。P15-B基準の GitHub Actions 2件は成功。P15-A/Bの全機能、実端末、実会議、実認可、複数端末同期と継続更新中のスクロール位置は未検証。
+# 2026-12-02 スマートフォン会議画面
+
+合成デモと接続版で会議ヘッダー、3段階ダッシュボード、タイムライン、議題一覧を共用。デモ進行は折りたたみ、議題追加は必要時に展開する。接続版の開始時刻は会議状態の同期応答から取得し「開始から」の経過を表示する。一時停止時間を含む。個人・共有、同意・権限と人による決定確認は既存の経路を維持する。
+
+Chromiumの390×844合成デモでは、準備中・進行中とも横スクロールなし。ヘッダー約83px、ダッシュボード約206px、先頭タイムライン約107px、下部ナビ約58px。画面内に現在の話題、未解決候補、議題と最初のタイムラインを表示。代表画像: [準備中](screenshots/mobile-prepared.png)、[進行中](screenshots/mobile-active.png)。表示は合成データであり実機・実AI検証ではない。
+
+接続版は合成APIのChromium試験で、参加者承認・同意・開始・一時停止・再開・終了、個人／共有の分離、保存・削除、5画面幅を確認。合成デモ別タブ連動も確認。字幕拡張の独立したChromium試験は、環境のシステムChromiumで拡張サービスワーカーを開始できず未完了。実AI、実Meet、Firebase配備は未検証。`build:demo`、`build`、`typecheck`、`lint`、自動試験168件、`git diff --check` を実施。
+
+## スマートフォン表示の簡素化
+
+合成版と接続版に共通の会議画面を変更。ヘッダーのメニューに操作と設定をまとめ、現在の話題、未解決候補・未着手議題、議論の流れを優先する。決定・タスク、根拠、議題編集は展開できる。候補は確定事項として扱わない。
+
+Chromiumの390×844で合成会議を開始し、シナリオを進めて[進行中の画面](screenshots/mobile-simple-active.png)を取得。横スクロールはなく、話題、残論点、直近の議論、下部ナビゲーションが収まる。実スマートフォン、実AI、実Meetでの確認ではない。合成データの別タブ同期試験と自動試験168件、ビルド、型検査、lint、差分検査は成功。
+
+接続版も合成APIで主催者・参加者の同意、開始・一時停止・再開・終了、個人と共有、5画面幅、終了後の手動議事録をChromiumで確認した。
+
+## 会議画面の視覚的な階層とメニュー
+
+R02/R04/R07/R14/R16。Mock版と接続版で共通の会議画面を使用。現在の話題、残論点、議論の流れを色・アイコン・位置で区別し、現在の要約はタイムラインで繰り返さない。メニューは会議操作、表示する画面、管理・設定、デモ操作（Mock版のみ）を個別に開く。個人と共有のフォームは同じ配置で公開範囲を明示する。
+
+Chromium 390×844で合成会議を開始して二つの話題まで進め、横方向のはみ出しと例外がないことを確認した。全画像を目視し、現在の話題の優先度、残論点の状態、タイムラインの縦線、メニューの項目、下部ナビ、チャットの公開範囲を確認した。
+
+[進行中](screenshots/mobile-hierarchy/meeting.png) / [準備中](screenshots/mobile-hierarchy/prepared.png) / [メニュー](screenshots/mobile-hierarchy/menu.png) / [表示先](screenshots/mobile-hierarchy/menu-display.png) / [支援](screenshots/mobile-hierarchy/support.png) / [個人](screenshots/mobile-hierarchy/private.png) / [共有](screenshots/mobile-hierarchy/shared.png)
+
+ビルド、型検査、lint、自動試験168件、別タブ連動のChromium試験、差分検査は成功。実スマートフォン、Meet、実AIは未検証。
+
+## UI・UX改善 第2段階
+
+R02/R03/R05/R06/R07/R11/R14/R16。右上メニューから共有・カメラへ直接切り替え、比率・密度は表示先で選ぶ。Mockの別タブで選択値を引き継ぐ。カメラの `aspect=16-9|4-3|1-1`、`density=simple|standard|dense` は不正値を16:9・標準に戻す。`clean=1` は操作バーを省き、映像表示だけにする。接続版の残論点とToDoは検証済みの会議向け投影から取得し、候補と表示する。
+
+Chromiumの390×844で会議進行中のメニュー、背景を押したときの閉じ方、支援・個人・共有の回答を確認。共有表示は390×844、844×390、1280×720、1920×1080で描画し、全画面切替を確認。カメラは幅360pxで比率と密度の9通りを描画して目視し、長い合成日本語へ置き換えた場合も比率・はみ出し・スクロールを検査した。狭いカメラで長文は省略表示する。両表示の長文確認には共有表示を利用できる。
+
+[画像一覧](screenshots/ux-phase2/) · [カメラ9通りの比較](screenshots/ux-phase2/camera-comparison.png)
+
+`tests/ui/display_review.py`、接続版の合成APIブラウザ試験、P15-D4の別タブ連動、CSPの接続拒否、ビルド、型検査、lint、自動テスト168件、差分検査を確認。実端末のキーボード、実AI・Meet・OBS、映像圧縮後の視認性は未検証。

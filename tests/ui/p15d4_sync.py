@@ -9,9 +9,12 @@ BASE = os.environ.get('KPN_DEMO_URL', 'http://127.0.0.1:4177/')
 def operator(context):
     page = context.new_page()
     page.goto(BASE)
+    page.locator('.meeting-menu > summary').click()
+    page.locator('.demo-operations > summary').click()
+    page.locator('.demo-progress > summary').click()
     page.get_by_role('button', name='自動進行を停止', exact=True).click()
-    page.get_by_role('button', name='会議を開始', exact=True).first.click()
-    page.locator('.demo-menu > summary').first.click()
+    page.locator('.meeting-operations > summary').click()
+    page.get_by_role('button', name='会議を開始', exact=True).click()
     with context.expect_page() as opened:
         page.get_by_role('link', name='共有表示（別タブ）').click()
     view = opened.value
@@ -28,6 +31,7 @@ def main():
         a_session = parse_qs(urlparse(av.url).query)['session'][0]
         b_session = parse_qs(urlparse(bv.url).query)['session'][0]
         assert a_session != b_session
+        a.locator('.demo-operations > summary').click()
         a.get_by_role('button', name='次の展開へ').click()
         expect(av.get_by_text('白ホール案で進め、空き状況を確認します。')).to_be_visible()
         expect(bv.get_by_text('青ホールと白ホールの収容人数を比較します。')).to_be_visible()

@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "tsx src/server.ts",
     "build": "esbuild src/server.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/server.mjs",
-    "start": "node dist/server.mjs"
+    "start": "node dist/server.mjs",
+    "build:cloud": "esbuild src/cloud-start.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/cloud-server.mjs"
   }
 }

@@ -32,3 +32,9 @@
 | 運用情報 | アプリのログ種別、Emulatorログ、プロセス内試行数・回収数、テスト集計 | アプリは固定種別。基盤のリクエストログ等は個別監査が必要 | ローカル試験を撤去。実運用の基盤保持を承認 | ログ・集計から原本や資格を復旧しない |
 
 個人質問・回答・履歴は個人APIの一時処理と端末の揮発状態。明示保存は端末ファイル。個人の本文は共有バックアップ・墓標・予算証跡に入れない。予算予約には質問・回答の復元に使う内容やハッシュを記録しない。資料添付、原本、検疫・抽出、永続ファイル出力、資料索引、資料ごとの復旧権限は R08 の予定で、現行永続データには存在しない。Firebase Auth の合成アカウントはアプリ資格とは別で、試験管理者がリセットする。本番IdPの内部保持は契約と運用の確認事項。[W03 個人チャット](https://github.com/kappa0303/kpn-burenai/blob/f9df2fb1b165e189fe661fc866c5fd5640218ad0/docs/research/W03-private-chat.md)・[予算台帳](../decisions/mvp-p5d-b-budget-ledger.md)・[AI文脈](../decisions/mvp-p5d-c-ai-context.md)
+
+## 2026-12-02 Cloud補助TTLの追加
+
+新規または更新する `rooms`、`meetingai`、`minutes`、`rooms/{id}/captionsplit` の各文書に、それぞれ `ttlExpireAt` を付与する。字幕のline／receipt／order／sequenceも各文書が対象。終了前は現在の会議有効期限＋7日、終了後は確定した有効期限。会議終了前の既存文書は終了後に全件書き換えないため最大約1日長いTTLとなり得る。未更新の旧文書、台帳・会議が不足する文書、後から追加された未対応コレクションには適用されない。host／operator `sessions` は従来どおり資格期限。TTLは設定未実施、非同期、子の自動削除なしであり、7日以内削除の保証にはならない。
+
+`realaiglobal`、`realaimonths`、`realaiindex`、`realaiminutesglobal`、`realaiminutesmonths`、`realaiminutesindex` は金額と予約・未確定債務の非会議台帳として保持し、会議本文や個人チャットを格納しない。費用予約IDと派生リンク可能性は従来同様に管理対象であり、保持期間は運用・会計で確定する。`ledgers` は削除の証跡・再試行・復旧拒否に必要なためTTLで自動削除しない。TTLと通常削除の設定・費用・停止時の重大な制限は [配備手順](../handover/production-deployment.md) を参照。

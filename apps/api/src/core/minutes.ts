@@ -187,17 +187,23 @@ export function minutesService(store: Store, clock: Clock, provider: MeetingShar
     })) || clock() >= job.until) return finish(dispatching, 'not-dispatched');
 
     const invokedAt = clock();
-    const outcome = await runMock(input, context, signal => provider.generateShared(input, signal));
+    const revalidate = async () => {
+      const allowed = await store.transact(keys, records => ({
+        value: !!authorized(records, roomId, dispatching, clock())
+      }));
+      if (!allowed) reject(403, 'forbidden');
+    };
+    const outcome = await runMock(input, context, signal => provider.generateShared(input, signal, revalidate));
     const authorizedOnReceipt = await store.transact(keys, records => ({
       value: !!authorized(records, roomId, dispatching, clock())
     }));
     draft.failed = !outcome.result;
     if (!outcome.result) draft.aiStatus = 'failed';
     else {
-      draft.source = 'mock';
+      draft.source = provider.kind === 'real' ? 'structured' : 'mock';
       const notes = outcome.result.items;
       if (notes.length) {
-        draft.text += '\n\n## Mock AIによる追記候補\n' + notes.map(item => '- ' + item.text).join('\n');
+        draft.text += `\n\n## ${provider.kind === 'real' ? 'AI' : 'Mock AI'}による追記候補\n` + notes.map(item => '- ' + item.text).join('\n');
         draft.refs = [...(draft.refs ?? []), ...notes.flatMap(item => item.refs)].slice(0, 64);
       }
     }

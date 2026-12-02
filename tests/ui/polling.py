@@ -67,7 +67,7 @@ def main():
         expect(guests[0].get_by_text('接続済み', exact=False).first).to_be_visible()
 
         open_controls(host)
-        button(host, '会議を終了').click()
+        button(host, '終了').click()
         button(host, '確認して実行').click()
         for page in pages:
             expect(page.locator('.statuses').get_by_text('終了')).to_be_visible(timeout=15_000)
