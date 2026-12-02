@@ -15,8 +15,6 @@ def operator(context):
     page.get_by_role('button', name='自動進行を停止', exact=True).click()
     page.locator('.meeting-operations > summary').click()
     page.get_by_role('button', name='会議を開始', exact=True).click()
-    page.locator('.display-options > summary').click()
-    page.locator('.display-target > summary').filter(has_text='共有表示').click()
     with context.expect_page() as opened:
         page.get_by_role('link', name='共有表示（別タブ）').click()
     view = opened.value

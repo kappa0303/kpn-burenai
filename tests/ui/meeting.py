@@ -14,6 +14,10 @@ def button(page, name):
     if name in ("会議を開始", "会議を再開", "一時停止", "終了"):
         open_menu(page)
         open_details(page, ".meeting-operations")
+    if name in ("会議", "支援", "個人", "共有"):
+        close = page.get_by_role("button", name="メニューを閉じる")
+        if close.is_visible():
+            close.click()
     return page.get_by_role("button", name=name, exact=True)
 
 
@@ -153,9 +157,7 @@ def main():
         ask_private(guest, private_text)
         guest.get_by_label("本人だけの追加質問").fill("本人限定の未送信下書き")
         open_menu(guest)
-        open_details(guest, ".display-options")
-        guest.locator(".display-target > summary").filter(has_text="共有表示").click()
-        button(guest, "このタブで共有表示").click()
+        button(guest, "共有表示").click()
         expect(guest.locator(".public-board")).to_be_visible()
         expect(guest.get_by_text(private_text, exact=True)).to_have_count(0)
         expect(guest.get_by_label("本人だけの追加質問")).to_have_count(0)

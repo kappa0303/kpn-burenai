@@ -1,12 +1,12 @@
 import { publicAgenda } from './demo-scenario';
 import { DemoDisplay } from './demo-display';
-import type { Density, PublicBoard } from './demo-display';
+import type { Aspect, Density, PublicBoard } from './demo-display';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   Captions, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Ellipsis,
   History, LayoutGrid, ListChecks, ListTodo, MessageCircle, MessagesSquare,
-  Play, Presentation, Settings, Sparkles, Users, Video,
+  ArrowRight, Lightbulb, LockKeyhole, Play, Presentation, Send, Settings, Sparkles, Users, Video, X,
 } from 'lucide-react';
 import { agendaStates, aiLabel, explicitShare, mockAi, priority, privateDeadline, supportFeatures } from './ai';
 import type { AgendaItem, AiState, Answer, Evidence as Source, Feature, MeetingAi, Minutes, Request, SharedPost, Timeline } from './ai';
@@ -18,6 +18,7 @@ import type { useRoom } from './use-room';
 
 const tabs = ['会議', '支援', '個人', '共有'] as const;
 type Tab = typeof tabs[number];
+const supportIcons = [History, ListChecks, CircleAlert, MessagesSquare, Lightbulb, ArrowRight, CircleAlert, CircleCheck, ListTodo, ListChecks];
 const tabIcons = { 会議: LayoutGrid, 支援: Sparkles, 個人: MessageCircle, 共有: Users };
 type PrivateEntry = { id: string; question: string; answer: Answer };
 type Preview = { kind: 'selected' | 'question'; text: string };
@@ -56,7 +57,7 @@ function AnswerView({ answer, adapter, scope }: { answer: Answer; adapter: Meeti
     <small>{aiLabel[answer.state]} · {adapter.mode === 'mock' ? 'AI Mock' : 'AI'}</small>
     {answer.scopeNote && <p>{answer.scopeNote}</p>}
     {answer.conclusion && <p><strong>{answer.conclusion}</strong></p>}
-    {answer.detail && <details><summary>回答の詳細</summary><p>{answer.detail}</p></details>}
+    {answer.detail && <details open={scope !== 'meeting' || undefined}><summary>回答の詳細</summary><p className="answer-detail">{answer.detail}</p></details>}
     <Evidence answer={answer} adapter={adapter} scope={scope} />
   </div>;
 }
@@ -226,6 +227,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
   const [adapter] = useState(() => createAdapter(agendaSeed));
   const [tab, setTab] = useState<Tab>('会議');
   const [connectedView, setConnectedView] = useState<'operation' | 'shared' | 'camera'>('operation');
+  const [connectedAspect, setConnectedAspect] = useState<Aspect>('16-9');
   const [connectedDensity, setConnectedDensity] = useState<Density>('standard');
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [dashboardView, setDashboardView] = useState<'detail' | 'compact' | 'collapsed'>('compact');
@@ -521,8 +523,9 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
   const working = (state: AiState | undefined) => state === 'queued' || state === 'running';
   const features = (indices: readonly number[]) => <div className="feature-grid">{indices.map(index => {
     const feature = supportFeatures[index]!;
+    const Icon = supportIcons[index]!;
     return <button key={feature[0]} disabled={!enabled || aiStopped || working(support?.answer.state)}
-      onClick={() => requestSupport(feature[0])}>{feature[1]}</button>;
+      onClick={() => requestSupport(feature[0])}><Icon aria-hidden="true" />{feature[1]}</button>;
   })}</div>;
 
   if (!demoMode && connectedView !== 'operation') {
@@ -531,24 +534,23 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
       topic: safeTopic?.title ?? '状況を確認中', summary: safeTopic?.summary ?? '共有可能な話題を確認できません。',
       updated: safeTopic ? clock(safeTopic.updatedAt) : '—', state: connected ? stateLabels[summary.state] : '接続確認中',
       agenda: connected ? agenda.filter(item => !item.issue).map(item => `${item.state} / ${item.title}`) : [],
-      timeline: connected && !timelineError ? (timeline?.topics ?? []).filter(item => !item.corrected)
-        .map(item => `${item.title} / ${item.summary}`) : [],
+      timeline: connected && !timelineError ? [...(timeline?.topics ?? [])].filter(item => !item.corrected && item.id !== safeTopic?.id)
+        .sort((a, b) => b.updatedAt - a.updatedAt).map(item => `${item.title} / ${item.summary}`) : [],
       decisions: connected ? agenda.filter(item => item.confirmed && !item.issue && item.conclusion)
         .map(item => item.conclusion!) : [],
-      issues: [], todos: [], confirmedPosts: []
+      issues: connected && !timelineError ? [...issues, ...(timeline?.deferred ?? '').split('\n').filter(Boolean)] : [],
+      todos: connected && !timelineError ? (timeline?.task ?? '').split('\n').filter(Boolean) : [],
+      confirmedPosts: []
     };
     return <div className={`demo-display-shell ${connectedView === 'camera' ? 'embedded-camera' : ''}`}>
-      <nav className="demo-display-toolbar" aria-label="表示モードの切替">
+      <DemoDisplay camera={connectedView === 'camera'} publicBoard={board} density={connectedDensity} aspect={connectedAspect} onDensity={setConnectedDensity} onAspect={setConnectedAspect} navigation={
+          <nav className="board-navigation" aria-label="表示モードの切替">
         <button type="button" onClick={() => setConnectedView('operation')}>操作画面に戻る</button>
         <button type="button" onClick={() => setConnectedView(connectedView === 'camera' ? 'shared' : 'camera')}>
           {connectedView === 'camera' ? '共有表示' : '仮想カメラ'}
         </button>
-        {connectedView === 'camera' && <label>表示密度 <select value={connectedDensity}
-          onChange={event => setConnectedDensity(event.target.value as Density)}>
-          <option value="simple">簡潔</option><option value="standard">標準</option><option value="dense">高密度</option>
-        </select></label>}
       </nav>
-      <DemoDisplay camera={connectedView === 'camera'} publicBoard={board} density={connectedDensity} embedded live />
+        } embedded live />
     </div>;
   }
 
@@ -565,7 +567,12 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
         event.currentTarget.querySelector('summary')?.focus();
       }}>
         <summary><Ellipsis aria-hidden="true" />メニュー</summary>
+        <button type="button" className="menu-backdrop" tabIndex={-1} aria-hidden="true" onClick={closeMenu} />
         <div className="demo-header-actions">
+          <div className="menu-heading"><strong>操作画面</strong><button type="button" aria-label="メニューを閉じる" onClick={event => {
+            event.currentTarget.closest('details')?.querySelector('summary')?.focus();
+            closeMenu();
+          }}><X aria-hidden="true" /></button></div>
           {status.participation === 'host' && summary.state !== 'ended' && summary.state !== 'quarantined' &&
             <details className="menu-group meeting-operations" name="meeting-menu-group">
               <summary><Play aria-hidden="true" />会議操作<ChevronRight aria-hidden="true" /></summary>
@@ -579,29 +586,12 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
                 }}>終了</button>
               </div>
             </details>}
-          <details className="menu-group display-options" name="meeting-menu-group">
-            <summary><Presentation aria-hidden="true" />表示する画面<ChevronRight aria-hidden="true" /></summary>
-            <div className="display-destinations">
-              <p className="display-destination"><LayoutGrid aria-hidden="true" /><span><strong>操作画面</strong><small>会議の状況とチャットを確認</small></span><small>表示中</small></p>
-              <details name="meeting-display-target" className="display-target">
-                <summary><Presentation aria-hidden="true" /><span>共有表示<small>参加者向けの情報を大画面で表示</small></span><ChevronRight aria-hidden="true" /></summary>
-                <div className="menu-buttons">
-                  <button type="button" onClick={() => showDisplay('shared')}>このタブで共有表示</button>
-                  {demoMode && <a href={`?view=shared&session=${demoSession ?? ''}`} target="_blank" rel="noreferrer">共有表示（別タブ）</a>}
-                </div>
-              </details>
-              <details name="meeting-display-target" className="display-target">
-                <summary><Video aria-hidden="true" /><span>仮想カメラ表示<small>Meetの映像枠向けに表示</small></span><ChevronRight aria-hidden="true" /></summary>
-                <div className="menu-buttons">
-                  <button type="button" onClick={() => showDisplay('camera')}>このタブでカメラ表示</button>
-                  {demoMode && <div className="camera-links"><p>別タブの表示密度</p>
-                    {([['simple', '簡潔'], ['standard', '標準'], ['dense', '高密度']] as const).map(([density, label]) =>
-                      <a key={density} href={`?view=camera&density=${density}&session=${demoSession ?? ''}`} target="_blank" rel="noreferrer">{label}</a>)}
-                  </div>}
-                </div>
-              </details>
-            </div>
-          </details>
+          <section className="menu-screens" aria-label="画面切替">
+            <h2>画面切替</h2>
+            <button type="button" onClick={() => showDisplay('shared')}><Presentation aria-hidden="true" />共有表示<ChevronRight aria-hidden="true" /></button>
+            <button type="button" onClick={() => showDisplay('camera')}><Video aria-hidden="true" />仮想カメラ表示<ChevronRight aria-hidden="true" /></button>
+            {demoMode && <a href={`?view=shared&session=${demoSession ?? ''}`} target="_blank" rel="noreferrer">共有表示（別タブ）</a>}
+          </section>
           <details className="menu-group admin-settings" name="meeting-menu-group">
             <summary><Settings aria-hidden="true" />管理・設定<ChevronRight aria-hidden="true" /></summary>
             <details className="demo-admin"><summary>{status.participation === 'host' ? '参加者・同意' : '同意・退出'}</summary>
@@ -612,9 +602,15 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
             </select></label>
             <label className="meeting-view-setting">議論の順序 <select aria-label="タイムラインの順序" value={timelineOrder} onChange={event => setTimelineOrder(event.target.value as 'newest' | 'oldest')}><option value="newest">最新順</option><option value="oldest">時系列順</option></select></label>
           </details>
-          {demoControls && <details className="menu-group demo-operations" name="meeting-menu-group">
+          {adapter.mode === "mock" && <details className="menu-group demo-operations" name="meeting-menu-group">
             <summary><Play aria-hidden="true" />デモ操作<ChevronRight aria-hidden="true" /></summary>
             {demoControls}
+          <details><summary>Mockの回答状態を試す</summary>
+            <label>次の質問の結果<select value={scenario} onChange={event => setScenario(event.target.value as typeof scenario)}>
+              {(['ready', 'insufficient', 'failed', 'budget'] as const).map(value =>
+                <option key={value} value={value}>{aiLabel[value]}</option>)}
+            </select></label>
+          </details>
           </details>}
         </div>
       </details>
@@ -708,11 +704,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
           data-panel="支援">
           <h2 tabIndex={-1} className="icon-label"><Sparkles aria-hidden="true" />会議支援</h2>
           <p>回答は押した本人に表示します。</p>
-          {features(priority)}
-          <details><summary>その他の支援（6）</summary>
-            {features([3, 4, 6, 7, 8, 9])}
-          </details>
-          {support && <div className="row">
+          {support && <div className="support-response">
             <h3>{supportFeatures.find(item => item[0] === support.feature)?.[1]}</h3>
             <p role="status" className="sr-only">{aiLabel[support.answer.state]}</p>
             <AnswerView answer={present(support.answer)} adapter={adapter} scope="meeting" />
@@ -721,26 +713,24 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
               <button disabled={!enabled} onClick={() => selected(support.answer.conclusion!)}>結論の共有を確認</button>
             </div>}
           </div>}
-          {adapter.mode === "mock" && <details className="row"><summary>Mockの回答状態を試す</summary>
-            <label>次の質問の結果<select value={scenario} onChange={event => setScenario(event.target.value as typeof scenario)}>
-              {(['ready', 'insufficient', 'failed', 'budget'] as const).map(value =>
-                <option key={value} value={value}>{aiLabel[value]}</option>)}
-            </select></label>
-          </details>}
+          {features(priority)}
+          <details><summary>その他の支援（6）</summary>
+            {features([3, 4, 6, 7, 8, 9])}
+          </details>
         </section>
         <section className="section panel chat-panel" data-mobile={tab === '個人'} data-desktop={desktopTab === '個人'}
           data-panel="個人">
           <h2 tabIndex={-1} className="icon-label"><MessageCircle aria-hidden="true" />個人チャット</h2>
-          <p className="scope private">本人のみ · 主催者にも非公開</p>
-          <p>履歴はこの画面のメモリにだけ残ります。再読み込みや端末変更で消えます。</p>
+          <p className="scope private"><LockKeyhole aria-hidden="true" />本人のみ · 主催者にも非公開</p>
+          <details className="chat-retention"><summary>履歴の取り扱い</summary><p>履歴はこの画面のメモリにだけ残ります。再読み込みや端末変更で消えます。</p></details>
           {privateEntries.map(entry => <article key={entry.id} className="row">
-            <h3>自分の質問</h3><p>{entry.question}</p>
+            <div className="chat-question"><small>自分の質問</small><p>{entry.question}</p></div>
             <AnswerView answer={present(entry.answer)} adapter={adapter} scope="private" />
             {present(entry.answer).conclusion && <button disabled={!enabled} onClick={() => selected(entry.answer.conclusion!)}>
               この結論だけを共有する</button>}
             <button disabled={!enabled} onClick={() => selected(entry.question)}>この質問の共有を確認</button>
           </article>)}
-          <p role="status">{expired ? aiLabel.expired : privateState && aiLabel[privateState]} {saved}</p>
+          <p className="chat-status" role="status">{expired ? aiLabel.expired : privateState && aiLabel[privateState]} {saved}{privateState === 'failed' && '。質問を確認して再送できます。'}</p>
           {endedAt != null && !expired && privateEntries.length > 0 && <div className="row">
             <p>終了後の暫定保存期限まで、本人が保存方法を選べます。</p>
             <div className="actions">
@@ -756,26 +746,26 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
               </div>
             </div>}
           </div>}
-          {endedAt == null && <form className="flow" onSubmit={event => { event.preventDefault(); askPrivate(); }}>
+          {endedAt == null && <form className="flow chat-composer" onSubmit={event => { event.preventDefault(); askPrivate(); }}>
             <label>{privateEntries.length ? '本人だけの追加質問' : '本人だけの質問'}
               {demoMode ? <select value={privateInput} disabled={!enabled || aiStopped || working(privateState)} onChange={event => setPrivateInput(event.target.value)}><option value="">合成質問を選択</option>{demoQuestions.map(value => <option key={value}>{value}</option>)}</select> : <textarea autoComplete="off" maxLength={2000} value={privateInput}
                 disabled={!enabled || aiStopped || working(privateState)} onChange={event => setPrivateInput(event.target.value)} />}</label>
-            <button className="primary" disabled={!enabled || aiStopped || working(privateState) || !privateInput.trim()}>個人の質問を送る</button>
+            <button className="primary" disabled={!enabled || aiStopped || working(privateState) || !privateInput.trim()} aria-label="個人の質問を送る"><Send aria-hidden="true" />送信</button>
           </form>}
         </section>
         <section className="section panel chat-panel" data-mobile={tab === '共有'} data-desktop={desktopTab === '共有'}
           data-panel="共有">
           <h2 tabIndex={-1} className="icon-label"><Users aria-hidden="true" />共有チャット</h2>
-          <p className="scope public">公開範囲 · 会議参加者全員</p>
+          <p className="scope public"><Users aria-hidden="true" />公開範囲 · 会議参加者全員</p>
           {posts.map(post => <article className="row" key={post.id}>
-            <small>{post.author} · {post.needsReview ? "根拠を再確認" : aiLabel[post.state]}</small><p>{post.text}</p>
+            <div className="chat-question"><small>{post.author} · {post.needsReview ? "根拠を再確認" : aiLabel[post.state]}</small><p>{post.text}</p></div>
             {post.answer && <AnswerView answer={present(post.answer)} adapter={adapter} scope="shared" />}
           </article>)}
-          <p role="status">{sharedState && aiLabel[sharedState]}</p>
-          <form className="flow" onSubmit={event => { event.preventDefault(); setPreview({ kind: 'question', text: sharedInput.trim() }); }}>
+          <p className="chat-status" role="status">{sharedState && aiLabel[sharedState]}{sharedState === 'failed' && '。公開する本文を確認して再試行できます。'}</p>
+          <form className="flow chat-composer" onSubmit={event => { event.preventDefault(); setPreview({ kind: 'question', text: sharedInput.trim() }); }}>
             <label>全員に公開する質問{demoMode ? <select value={sharedInput} disabled={!enabled || working(sharedState)} onChange={event => setSharedInput(event.target.value)}><option value="">合成質問を選択</option>{demoQuestions.map(value => <option key={value}>{value}</option>)}</select> : <textarea autoComplete="off" maxLength={2000} value={sharedInput}
               disabled={!enabled || working(sharedState)} onChange={event => setSharedInput(event.target.value)} />}</label>
-            <button className="primary" disabled={!enabled || aiStopped || working(sharedState) || !sharedInput.trim()}>公開前に確認する</button>
+            <button className="primary" disabled={!enabled || aiStopped || working(sharedState) || !sharedInput.trim()} aria-label="公開前に確認する"><ArrowRight aria-hidden="true" />確認へ</button>
           </form>
           {preview && <Confirmation title="会議の参加者全員に公開しますか？" cancel={() => setPreview(undefined)}
             disabled={!enabled || working(sharedState) || !preview.text.trim()} confirm={publish}>

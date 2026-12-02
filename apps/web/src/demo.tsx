@@ -8,7 +8,7 @@ import { channelName, encodeAgenda, parseSnapshot, validControl } from './demo-s
 import type { WireSnapshot } from './demo-sync';
 import { Meeting } from './meeting';
 import { DemoDisplay } from './demo-display';
-import type { Density, PublicBoard } from './demo-display';
+import type { Aspect, Density, PublicBoard } from './demo-display';
 import type { Summary, Status } from './room';
 import './style.css';
 
@@ -42,6 +42,7 @@ function Demo({ reset }: { reset: () => void }) {
   const sequence = useRef(0);
   const payload = useRef<{ stage: number; state: WireSnapshot['state']; agenda: number[]; updatedAt: number } | undefined>(undefined);
   const [mode, setMode] = useState<'operation' | 'shared' | 'camera'>('operation');
+  const [aspect, setAspect] = useState<Aspect>('16-9');
   const [density, setDensity] = useState<Density>('standard');
   const [agendaProjection, setAgendaProjection] = useState<string[]>([]);
   const [operationNode] = useState(() => document.createElement('div'));
@@ -152,7 +153,7 @@ function Demo({ reset }: { reset: () => void }) {
   const publicBoard: PublicBoard = {
     topic: projection.topic, summary: projection.summary, state: stateLabel[summary.state],
     updated: new Date(updatedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-    agenda: agendaProjection, timeline: projection.timeline.slice(-3).reverse().map(item => `${item.stage + 1} · ${item.title}（第${item.version}版）`),
+    agenda: agendaProjection, timeline: projection.timeline.slice(0, -1).slice(-3).reverse().map(item => `${item.title} · ${item.summary}`),
     decisions: projection.decisions, issues: projection.issues, todos: projection.todos, confirmedPosts: []
   };
   const operation = <>
@@ -178,13 +179,12 @@ function Demo({ reset }: { reset: () => void }) {
   return <>
     {mode === 'operation' ? <div key="operation" ref={host => { if (host && operationNode.parentNode !== host) host.appendChild(operationNode); }} /> :
       <div key="display" className={`demo-display-shell ${mode === 'camera' ? 'embedded-camera' : ''}`}>
-        <nav className="demo-display-toolbar" aria-label="表示モードの切替">
+        <DemoDisplay camera={mode === 'camera'} publicBoard={publicBoard} density={density} aspect={aspect} onDensity={setDensity} onAspect={setAspect} syncSession={session} navigation={
+          <nav className="board-navigation" aria-label="表示モードの切替">
           <button type="button" onClick={() => setMode('operation')}>操作画面に戻る</button>
           <button type="button" onClick={() => setMode(mode === 'camera' ? 'shared' : 'camera')}>{mode === 'camera' ? '共有表示' : 'カメラ表示'}</button>
-          {mode === 'camera' && <label>密度 <select aria-label="カメラ表示密度" value={density} onChange={event => setDensity(event.target.value as Density)}>
-            <option value="simple">簡潔</option><option value="standard">標準</option><option value="dense">高密度</option></select></label>}
         </nav>
-        <DemoDisplay camera={mode === 'camera'} publicBoard={publicBoard} density={density} embedded />
+        } embedded />
       </div>}
     {createPortal(operation, operationNode)}
   </>;

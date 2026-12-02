@@ -39,6 +39,6 @@ export function snapshotBoard(snapshot: WireSnapshot): PublicBoard {
   return { topic: view.topic, summary: view.summary, state: labels[snapshot.state],
     updated: new Date(snapshot.updatedAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
     agenda: snapshot.agenda.map(n => `${states[n % states.length]} · ${titles[Math.floor(n / states.length)]}`),
-    timeline: view.timeline.slice(-3).reverse().map(item => `${item.stage + 1} · ${item.title}（第${item.version}版）`),
+    timeline: view.timeline.slice(0, -1).slice(-3).reverse().map(item => `${item.title} · ${item.summary}`),
     decisions: view.decisions, issues: view.issues, todos: view.todos, confirmedPosts: [] };
 }

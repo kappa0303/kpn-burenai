@@ -54,3 +54,13 @@ Chromium 390×844で合成会議を開始して二つの話題まで進め、横
 [進行中](screenshots/mobile-hierarchy/meeting.png) / [準備中](screenshots/mobile-hierarchy/prepared.png) / [メニュー](screenshots/mobile-hierarchy/menu.png) / [表示先](screenshots/mobile-hierarchy/menu-display.png) / [支援](screenshots/mobile-hierarchy/support.png) / [個人](screenshots/mobile-hierarchy/private.png) / [共有](screenshots/mobile-hierarchy/shared.png)
 
 ビルド、型検査、lint、自動試験168件、別タブ連動のChromium試験、差分検査は成功。実スマートフォン、Meet、実AIは未検証。
+
+## UI・UX改善 第2段階
+
+R02/R03/R05/R06/R07/R11/R14/R16。右上メニューから共有・カメラへ直接切り替え、比率・密度は表示先で選ぶ。Mockの別タブで選択値を引き継ぐ。カメラの `aspect=16-9|4-3|1-1`、`density=simple|standard|dense` は不正値を16:9・標準に戻す。`clean=1` は操作バーを省き、映像表示だけにする。接続版の残論点とToDoは検証済みの会議向け投影から取得し、候補と表示する。
+
+Chromiumの390×844で会議進行中のメニュー、背景を押したときの閉じ方、支援・個人・共有の回答を確認。共有表示は390×844、844×390、1280×720、1920×1080で描画し、全画面切替を確認。カメラは幅360pxで比率と密度の9通りを描画して目視し、長い合成日本語へ置き換えた場合も比率・はみ出し・スクロールを検査した。狭いカメラで長文は省略表示する。両表示の長文確認には共有表示を利用できる。
+
+[画像一覧](screenshots/ux-phase2/) · [カメラ9通りの比較](screenshots/ux-phase2/camera-comparison.png)
+
+`tests/ui/display_review.py`、接続版の合成APIブラウザ試験、P15-D4の別タブ連動、CSPの接続拒否、ビルド、型検査、lint、自動テスト168件、差分検査を確認。実端末のキーボード、実AI・Meet・OBS、映像圧縮後の視認性は未検証。

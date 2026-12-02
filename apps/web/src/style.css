@@ -97,36 +97,6 @@ blockquote footer { color: var(--muted); font-size: .85rem; }
 
 .meeting .answer, .meeting .row, .meeting .section { overflow-wrap: anywhere; }
 
-/* The camera canvas is an aspect-fitted 16:9 composition; cqw scales the
-   entire layout, including text, when an OBS source is reduced. */
-.display-page { min-height: 100vh; background: #101b29; color: #fff; }
-.display-page .public-board { box-sizing: border-box; width: 100%; max-width: none; margin: 0; color: #fff; background: #101b29; }
-.public-board * { box-sizing: border-box; }
-.public-board header { display: flex; justify-content: space-between; align-items: center; gap: 1em; border-bottom: .12em solid #6e8498; padding-bottom: .35em; }
-.public-board header span, .board-notice { color: #d2e2ed; }
-.board-notice { margin: .35em 0 .2em; font-size: .72em; }
-.board-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .65em 1.3em; }
-.board-section { min-width: 0; border-bottom: 1px solid #516a7c; }
-.board-section h2, .board-chat h2 { color: #aee5ff; font-size: .85em; line-height: 1.2; margin: .35em 0; }
-.board-section h1 { color: #fff; font-size: 1.4em; line-height: 1.15; margin: .1em 0; }
-.board-section p, .board-section ul, .board-chat p { color: #fff; margin: .25em 0 .55em; line-height: 1.4; }
-.board-section ul { padding-left: 1.1em; }
-.board-section li { margin: .12em 0; }
-.camera-page { display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.display-page .camera-board { width: min(100vw, 177.7778vh); height: min(100vh, 56.25vw); min-height: 0; overflow: hidden; padding: 2.2cqw; container-type: inline-size; }
-/* The root uses viewport units, because its own container units refer to the parent. */
-.camera-board { font-size: min(2.45vw, 4.3555vh); }
-.camera-board.simple { font-size: min(2.9vw, 5.1555vh); }
-.camera-board.dense { font-size: min(2.15vw, 3.8222vh); }
-.camera-board header { font-size: .75em; }
-.shared-page .public-board { padding: 1.5vw 2vw; font-size: min(2vw, 30px); }
-.display-controls { padding: .25rem 1rem; background: #e8eff4; color: #15283a; }
-.display-controls summary { min-height: 36px; cursor: pointer; }
-.display-controls nav { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
-.display-controls button { min-height: 44px; }
-.display-controls a { color: #123d70; }
-.board-chat { border-top: 1px solid #516a7c; }
-
 /* P15-B: compact operation layout, limited to the synthetic demo. */
 .demo-banner { padding: .3rem max(1rem, calc((100vw - 82rem) / 2)); font-size: .8rem; }
 .demo-banner details { display: inline; margin-left: .7rem; }
@@ -295,15 +265,148 @@ blockquote footer { color: var(--muted); font-size: .85rem; }
   .meeting .desktop-nav { padding: 0 0 .6rem; }
 }
 
-/* The toolbar is outside the camera canvas so it is not part of the source image. */
-.demo-display-toolbar { min-height: 56px; display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; padding: .35rem .6rem; background: #e8eff4; }
-.demo-display-toolbar label { display: flex; align-items: center; gap: .3rem; }
-.demo-display-toolbar select { width: auto; }
-.demo-display-shell.embedded-camera { height: 100vh; display: flex; flex-direction: column; }
-.embedded-camera .camera-page { flex: 1; height: auto; min-height: 0; container-type: size; }
-.embedded-camera .display-page .camera-board { width: min(100cqw, 177.7778cqh); height: auto; aspect-ratio: 16 / 9; }
-.embedded-camera .camera-board { font-size: min(2.45cqw, 4.3555cqh); }
-.embedded-camera .camera-board.simple { font-size: min(2.9cqw, 5.1555cqh); }
-.embedded-camera .camera-board.dense { font-size: min(2.15cqw, 3.8222cqh); }
-.demo-display-shell:not(.embedded-camera) { min-height: 100vh; display: flex; flex-direction: column; }
-.demo-display-shell:not(.embedded-camera) .shared-page { min-height: 0; flex: 1; }
+/* Display controls sit outside the video canvas. */
+.board-tools {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .65rem;
+  padding: .3rem max(.75rem, env(safe-area-inset-left)); background: #e2eae8;
+  color: #294543; font-size: .875rem;
+}
+.board-tools button, .board-tools select { border-color: #b1c6c1; padding: .25rem .55rem; }
+.board-navigation { display: flex; gap: .35rem; flex-wrap: wrap; }
+.board-tools label { display: inline-flex; align-items: center; gap: .25rem; }
+.board-tools label select { width: auto; margin-top: 0; }
+.board-tools a { display: inline-flex; align-items: center; min-height: 44px; }
+.board-tools-title { font-weight: 750; }
+.board-options { position: relative; }
+.board-options summary { display: grid; padding: 0 .5rem; place-items: center; list-style: none; }
+.board-options button { position: absolute; z-index: 3; width: max-content; }
+.embedded-camera { height: 100dvh; display: flex; flex-direction: column; }
+
+.display-page { min-height: 100dvh; background: #eef2f3; }
+.embedded-camera .display-page { flex: 1; min-height: 0; }
+.public-board { width: 100%; margin: 0; }
+.public-board header { display: flex; align-items: center; gap: .4em .75em; color: #345752; }
+.board-state { font-weight: 750; }
+.public-board header time { margin-inline-start: auto; white-space: nowrap; }
+.board-section { min-width: 0; }
+.board-section h2, .board-chat h2 { display: flex; align-items: center; gap: .35em; font-size: 1em; margin: 0 0 .35em; line-height: 1.25; }
+.board-section h2 svg { width: 1.05em; height: 1.05em; flex: none; }
+.board-section p, .board-section ul, .board-section h1 { margin: 0; }
+.board-section ul { padding-inline-start: 1em; }
+.board-grid { display: grid; gap: .75rem; }
+.board-topic { background: #14584f; color: #fff; }
+.board-topic p, .board-topic h2 { color: #edf9f7; }
+.board-issues h2 { color: #825617; }
+.board-decisions h2 { color: #14584f; }
+.shared-board { display: grid; gap: .85rem; padding: clamp(.75rem, 2vw, 2.25rem); font-size: clamp(1rem, 1.55vw, 1.85rem); }
+.shared-board header { flex-wrap: wrap; font-size: .85em; }
+.shared-board .board-section, .shared-board .board-chat { padding: .8em .9em; background: white; border-radius: .65em; }
+.shared-board .board-topic { background: #14584f; }
+.shared-board .board-topic h1 { font-size: 1.9em; margin: .12em 0; }
+.shared-board .board-topic p { max-width: 55ch; }
+.shared-board li + li { margin-top: .25em; }
+@media (min-width: 670px) {
+  .shared-board .board-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1080px) {
+  .shared-board .board-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .shared-board .board-issues { grid-column: span 2; }
+}
+
+.camera-page { height: 100dvh; min-height: 0; display: flex; flex-direction: column; background: #102322; }
+.embedded-camera .camera-page { height: auto; }
+.camera-page .board-viewport { container-type: size; flex: 1; min-height: 0; display: grid; place-items: center; --ratio: 1.7777778; }
+.camera-page [data-aspect="4-3"] { --ratio: 1.3333333; }
+.camera-page [data-aspect="1-1"] { --ratio: 1; }
+.camera-board { width: min(100cqw, calc(100cqh * var(--ratio))); aspect-ratio: var(--ratio); container-type: inline-size; overflow: hidden; background: #eef2f3; }
+.camera-board header { font-size: 2.5cqw; padding: .9cqw 2.5cqw; line-height: 1.2; }
+.camera-board header span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.camera-board .board-topic { padding: 1.15cqw 2.5cqw; font-size: 3.4cqw; }
+.camera-board .board-topic h2 { font-size: .8em; margin-bottom: .2em; }
+.camera-board .board-topic h1 { font-size: 1.5em; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.camera-board .board-topic p { margin-top: .25em; line-height: 1.25; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.camera-board .board-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25cqw; padding: 1.1cqw 2cqw .4cqw; }
+.camera-board .board-grid > section { padding: .7cqw 1.45cqw; background: white; border-radius: 1.4cqw; font-size: 3.15cqw; line-height: 1.23; }
+.camera-board .board-grid h2 { font-size: .9em; margin-bottom: .25em; white-space: nowrap; }
+.camera-board li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; list-style-position: inside; }
+.camera-board ul { padding: 0; }
+.camera-board.simple .board-topic { font-size: 4.25cqw; }
+.camera-board.simple .board-grid { grid-template-columns: 1fr; }
+.camera-board.simple .board-grid > section { font-size: 4cqw; }
+.camera-board.simple li { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+:is([data-aspect="4-3"], [data-aspect="1-1"]) .camera-board:not(.simple) .board-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:is([data-aspect="4-3"], [data-aspect="1-1"]) .camera-board .board-grid > section { font-size: 3.65cqw; }
+[data-aspect="1-1"] .camera-board .board-topic { padding-block: 2cqw; font-size: 4.1cqw; }
+[data-aspect="1-1"] .camera-board .board-topic p { -webkit-line-clamp: 3; }
+[data-aspect="1-1"] .camera-board .board-grid { gap: 1.8cqw; }
+[data-aspect="1-1"] .camera-board .board-grid > section { padding-block: 1.15cqw; }
+
+.meeting-menu .menu-backdrop { position: fixed; inset: 0; width: 100%; background: #10232255; border: 0; border-radius: 0; z-index: 11; padding: 0; }
+.meeting-menu .menu-backdrop:hover:not(:disabled) { background: #10232255; }
+.meeting-menu[open] > .demo-header-actions { z-index: 12; top: calc(100% - .3rem); right: 0; left: auto; width: min(306px, 100%); max-height: calc(100dvh - 8rem); border: 1px solid #a9bdb8; }
+.menu-heading { display: flex; align-items: center; justify-content: space-between; }
+.menu-heading button { display: grid; place-items: center; border: 0; width: 44px; }
+.menu-screens { padding: .45rem 0; border-block: 1px solid #e4e9e8; }
+.menu-screens h2 { margin: 0; font-size: .81rem; color: #485e62; }
+.menu-screens button { display: flex; align-items: center; gap: .55rem; width: 100%; background: none; border: 0; text-align: start; }
+.menu-screens button svg:first-child { color: var(--accent); }
+.menu-screens button svg:last-child { margin-inline-start: auto; }
+.menu-screens a { display: inline-flex; align-items: center; min-height: 44px; padding-inline-start: .5rem; font-size: .83rem; }
+
+.meeting .feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem; }
+.meeting .feature-grid button { display: flex; gap: .35rem; align-items: center; font-size: .86rem; }
+.meeting .feature-grid svg { color: var(--accent); }
+.support-response { background: #f0f7f5; border-radius: 12px; padding: .65rem .8rem; margin: .6rem 0 .85rem; }
+.support-response h3 { margin-top: 0; color: var(--accent); }
+.chat-panel .row { border: 0; padding: .25rem 0; }
+.chat-panel .scope { display: inline-flex; align-items: center; gap: .3rem; }
+.chat-retention summary { font-size: .82rem; }
+.chat-question { width: fit-content; max-width: 90%; margin: .25rem 0 .7rem auto; padding: .55rem .75rem; border-radius: .8rem .8rem .2rem .8rem; background: #e0eeea; }
+.chat-question p { margin: 0; color: #203b37; white-space: pre-wrap; }
+.chat-panel .answer { margin: .4rem 6% .5rem 0; padding: .6rem .75rem; border-radius: .2rem .8rem .8rem .8rem; background: #f0f3f4; }
+.chat-panel .answer strong { font-weight: 600; }
+.answer-detail { white-space: pre-wrap; }
+.chat-panel .row > button { border: 0; padding-inline: .35rem; color: var(--accent); font-size: .82rem; }
+.chat-composer { display: flex; align-items: end; gap: .5rem; position: sticky; bottom: .5rem; background: #fff; padding-block: .5rem; z-index: 1; }
+.chat-composer label { min-width: 0; font-size: .84rem; }
+.chat-composer textarea { min-height: 3rem; font-size: 1rem; }
+.chat-composer button { display: flex; align-items: center; gap: .25rem; flex: none; font-size: .84rem; padding-inline: .6rem; }
+.chat-composer:focus-within, .chat-panel:has(.confirmation) .chat-composer { position: static; }
+.chat-status:empty { display: none; }
+@media (max-width: 899px) {
+  .chat-composer { bottom: calc(3.8rem + env(safe-area-inset-bottom)); }
+}
+
+.meeting-menu[open] > summary { position: relative; z-index: 12; }
+@media (max-width: 899px) {
+  .meeting:has(.chat-panel[data-mobile="true"]),
+  .meeting:has(.chat-panel[data-mobile="true"]) .workspace,
+  .meeting .assist-pane:has(.chat-panel[data-mobile="true"]),
+  .meeting .chat-panel[data-mobile="true"] { display: flex; flex-direction: column; }
+  .meeting:has(.chat-panel[data-mobile="true"]) { min-height: 100dvh; }
+  .meeting:has(.chat-panel[data-mobile="true"]) .workspace,
+  .meeting .assist-pane:has(.chat-panel[data-mobile="true"]),
+  .meeting .chat-panel[data-mobile="true"] { flex: 1; }
+  .meeting .chat-panel .chat-composer { margin-top: auto; }
+}
+[data-aspect="4-3"] .camera-board .board-recent { grid-column: span 2; }
+[data-aspect="4-3"] .camera-board .board-recent ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5em; }
+[data-aspect="4-3"] .camera-board.simple .board-grid > section { font-size: 4.2cqw; }
+[data-aspect="1-1"] .camera-board.simple .board-topic { padding-block: 4cqw; font-size: 5cqw; }
+[data-aspect="1-1"] .camera-board.simple .board-grid > section { padding: 2.5cqw; font-size: 4.8cqw; }
+[data-aspect="16-9"] .camera-board:not(.simple) .board-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+[data-aspect="16-9"] .camera-board .board-recent { grid-column: span 2; }
+:is([data-aspect="1-1"] .camera-board.standard, [data-aspect="4-3"] .camera-board.standard .board-todos) li {
+  white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+[data-aspect="16-9"] .camera-board.dense .board-grid:has(.board-recent) {
+  grid-template-areas: "issues decisions" "issues agenda" "recent todos";
+}
+[data-aspect="16-9"] .camera-board.dense .board-grid:has(.board-recent) .board-issues { grid-area: issues; }
+[data-aspect="16-9"] .camera-board.dense .board-grid:has(.board-recent) .board-decisions { grid-area: decisions; }
+[data-aspect="16-9"] .camera-board.dense .board-grid:has(.board-recent) .board-agenda { grid-area: agenda; }
+[data-aspect="16-9"] .camera-board.dense .board-grid:has(.board-recent) .board-recent { grid-area: recent; }
+[data-aspect="16-9"] .camera-board.dense .board-grid:has(.board-recent) .board-todos { grid-area: todos; }
+[data-aspect="16-9"] .camera-board.dense .board-topic h1 { font-size: 1.35em; }
+[data-aspect="16-9"] .camera-board.dense .board-grid { gap: .7cqw 1.25cqw; padding-block: .6cqw .25cqw; }
+[data-aspect="16-9"] .camera-board.dense .board-grid > section { padding-block: .38cqw; }
