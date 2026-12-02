@@ -29,3 +29,10 @@
 [詳細](p15c-screenshots/dashboard-detail.png) / [コンパクト](p15c-screenshots/dashboard-compact.png) / [折りたたみ](p15c-screenshots/dashboard-collapsed.png) / [多数の話題](p15c-screenshots/many-topics.png) / [話題なし](p15c-screenshots/no-topics.png)
 
 `build:demo`、`typecheck`、`lint`、`git diff --check`、`node --import tsx --test tests/phase-two-ui.test.ts`（6件）成功。P15-B基準の GitHub Actions 2件は成功。P15-A/Bの全機能、実端末、実会議、実認可、複数端末同期と継続更新中のスクロール位置は未検証。
+# 2026-12-02 スマートフォン会議画面
+
+合成デモと接続版で会議ヘッダー、3段階ダッシュボード、タイムライン、議題一覧を共用。デモ進行は折りたたみ、議題追加は必要時に展開する。接続版の開始時刻は会議状態の同期応答から取得し「開始から」の経過を表示する。一時停止時間を含む。個人・共有、同意・権限と人による決定確認は既存の経路を維持する。
+
+Chromiumの390×844合成デモでは、準備中・進行中とも横スクロールなし。ヘッダー約83px、ダッシュボード約206px、先頭タイムライン約107px、下部ナビ約58px。画面内に現在の話題、未解決候補、議題と最初のタイムラインを表示。代表画像: [準備中](screenshots/mobile-prepared.png)、[進行中](screenshots/mobile-active.png)。表示は合成データであり実機・実AI検証ではない。
+
+接続版は合成APIのChromium試験で、参加者承認・同意・開始・一時停止・再開・終了、個人／共有の分離、保存・削除、5画面幅を確認。合成デモ別タブ連動も確認。字幕拡張の独立したChromium試験は、環境のシステムChromiumで拡張サービスワーカーを開始できず未完了。実AI、実Meet、Firebase配備は未検証。`build:demo`、`build`、`typecheck`、`lint`、自動試験168件、`git diff --check` を実施。

@@ -23,6 +23,13 @@ test('UI projection rejects cross-room updates and keeps only the latest caption
   assert.throws(() => project(revised, 'other', { ...base, captions: [] }));
 });
 
+test('UI retains the meeting start time through snapshot and updates', () => {
+  const startedAt = 1_700_000_000_000;
+  const first = project(undefined, 'room', { ...base, startedAt, captions: [] });
+  const next = project(first, 'room', { ...base, startedAt, cursor: 'room:3', snapshotRequired: false, changes: [] });
+  assert.equal(next.summary.startedAt, startedAt);
+});
+
 test('UI obtains snapshot when a cursor falls out of the retained history', async context => {
   const previous = project(undefined, 'room', { ...base, captions: [line] });
   const paths: string[] = [];

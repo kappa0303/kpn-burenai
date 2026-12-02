@@ -3,7 +3,7 @@ import type { CaptionEvent } from '@kpn/contracts';
 export type State = 'prepared' | 'active' | 'paused' | 'ended' | 'quarantined';
 export type Member = { id: string; name: string; status: 'waiting' | 'approved' | 'revoked'; consentConfirmed: boolean };
 export type Summary = {
-  roomId: string; title: string; state: State; version: number; endedAt: number | null; expiresAt?: number; privateSaveDeadline?: number | null;
+  roomId: string; title: string; state: State; version: number; startedAt?: number | null; endedAt: number | null; expiresAt?: number; privateSaveDeadline?: number | null;
   generation: number; consentVersion: number; explained: boolean; allConsented: boolean;
   myConsent: boolean; capturing: boolean; cursor: string; aiViewCursor?: number;
 };
@@ -67,9 +67,9 @@ export function project(previous: Projection | undefined, roomId: string, update
       if (change.caption && change.cursor > after && change.cursor <= next) apply(change.caption);
     }
   }
-  const { roomId: id, title, state, version, endedAt, expiresAt, privateSaveDeadline, generation, consentVersion, explained,
+  const { roomId: id, title, state, version, startedAt, endedAt, expiresAt, privateSaveDeadline, generation, consentVersion, explained,
     allConsented, myConsent, capturing, cursor: position, aiViewCursor } = update;
-  return { summary: { roomId: id, title, state, version, endedAt, expiresAt, privateSaveDeadline, generation, consentVersion,
+  return { summary: { roomId: id, title, state, version, startedAt, endedAt, expiresAt, privateSaveDeadline, generation, consentVersion,
     explained, allConsented, myConsent, capturing, cursor: position, aiViewCursor }, captions: unchanged ? unchanged.captions : [...captions.values()] };
 }
 

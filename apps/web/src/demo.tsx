@@ -163,8 +163,8 @@ function Demo({ reset }: { reset: () => void }) {
         <p>複数端末同期、実会議・字幕入力、認証、同意証跡、永続保存、資料アップロード、AIサービス、本番DB、実際の権限・削除保証は未対応です。</p>
       </details>
     </aside>
-    <section className="demo-progress" aria-label="合成デモの進行">
-      <strong>合成デモの進行</strong> <span>展開 {state.stage + 1} / {scenario.length}</span>
+    <details className="demo-progress" aria-label="合成デモの進行">
+      <summary>デモ進行操作 · 展開 {state.stage + 1} / {scenario.length}</summary>
       <p>自動進行は12秒ごと。会議の一時停止中・終了後は進みません。</p>
       <div className="demo-progress-actions">
         {summary.state === 'prepared' && <button type="button" disabled={!summary.allConsented || !summary.explained || !summary.myConsent} onClick={startInProgress}>進行中の合成会議を体験</button>}
@@ -172,7 +172,7 @@ function Demo({ reset }: { reset: () => void }) {
         <button type="button" aria-pressed={auto} onClick={() => setAuto(value => !value)}>{auto ? '自動進行を停止' : '自動進行を再開'}</button>
         <button type="button" onClick={() => { if (window.confirm('合成デモをリセットしますか？このタブのチャットや操作内容は消えます。')) reset(); }}>デモをリセット</button>
       </div>
-    </section>
+    </details>
     <Meeting room={room} agendaSeed={['会場を決める', '参加費を決める']} displayName="合成話者A" createAdapter={createAdapter} demoMode elapsedSeconds={elapsed} onDemoModeChange={setMode} onPublicAgendaChange={setAgendaProjection} demoSession={session} />
   </>;
   return <>

@@ -15,6 +15,9 @@ def button(page, name):
 
 
 def open_controls(page):
+    admin = page.locator(".demo-admin")
+    if not admin.evaluate("(node) => node.open"):
+        admin.locator(":scope > summary").click()
     summary = page.locator(".controls > summary")
     if not page.locator(".controls").evaluate("(node) => node.open"):
         summary.click()
@@ -29,6 +32,7 @@ def create_room(page, title):
     page.get_by_label("事前議題", exact=False).fill("会場\n参加費")
     button(page, "会議を作成").click()
     expect(page.get_by_role("heading", name=title)).to_be_visible()
+    open_controls(page)
     return page.get_by_label("招待リンク").input_value(), page.get_by_label("参加コード").input_value()
 
 
@@ -69,6 +73,7 @@ def main():
         expect(guest.get_by_text("会場の候補", exact=True)).to_have_count(0)
         button(host, "承認").click()
         expect(guest.get_by_role("heading", name="交流会の準備")).to_be_visible()
+        open_controls(guest)
         assert any(url.endswith("/snapshot") for url, _ in requests)
         expect(button(host, "会議を開始")).to_be_disabled()
 
@@ -87,7 +92,7 @@ def main():
         button(host, "会議を開始").click()
         expect(guest.locator(".statuses").get_by_text("会議中")).to_be_visible()
         expect(guest.get_by_text("取得未確認・担当端末を確認")).to_be_visible()
-        expect(guest.locator(".overview").get_by_text("AI処理停止中", exact=True)).to_be_visible()
+        expect(guest.locator(".demo-dashboard").get_by_text("AI処理停止中", exact=True)).to_be_visible()
         assert any("/timeline?view=compact" in url for url, _ in requests)
         assert any("/sync?after=" in url for url, _ in requests)
 
@@ -134,6 +139,7 @@ def main():
         private_text = "合成の本人限定質問"
         ask_private(guest, private_text)
         guest.get_by_label("本人だけの追加質問").fill("本人限定の未送信下書き")
+        guest.locator(".demo-menu:not(.demo-admin) > summary").click()
         button(guest, "共有表示").click()
         expect(guest.locator(".public-board")).to_be_visible()
         expect(guest.get_by_text(private_text, exact=True)).to_have_count(0)
@@ -175,6 +181,7 @@ def main():
         expect(guest.get_by_text(private_text, exact=True)).to_have_count(0)
         button(guest, "入口に戻る").click()
         button(guest, "同じ端末で再接続").click()
+        open_controls(guest)
         expect(guest.get_by_text("主催者操作・同意", exact=True)).to_be_visible()
         button(guest, "個人").click()
         expect(guest.get_by_label("本人だけの質問", exact=True)).to_have_value("")
@@ -201,7 +208,7 @@ def main():
         ask_private(host, "端末へ保存する合成質問")
         guest.clock.install()
         open_controls(host)
-        button(host, "会議を終了").click()
+        button(host, "終了").click()
         button(host, "確認して実行").click()
         expect(guest.locator(".statuses").get_by_text("終了")).to_be_visible()
         expect(guest.get_by_text("終了後の暫定保存期限まで、本人が保存方法を選べます", exact=False)).to_be_visible()
@@ -249,7 +256,7 @@ def main():
         open_controls(manual)
         button(manual, "同意を撤回する").click()
         expect(manual.get_by_text("本人の同意　同意が必要")).to_be_visible()
-        button(manual, "会議を終了").click()
+        button(manual, "終了").click()
         button(manual, "確認して実行").click()
         expect(manual.get_by_text("議事録AIの生成を拒否しました。", exact=False)).to_be_visible()
         expect(button(manual, "Markdown出力")).to_be_disabled()

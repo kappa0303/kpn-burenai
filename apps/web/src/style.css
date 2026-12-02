@@ -149,6 +149,7 @@ blockquote footer { color: var(--muted); font-size: .85rem; }
 .meeting:has(.demo-meeting-header) .row { margin-top: .45rem; padding-top: .45rem; }
 @media (max-width: 899px) {
   .meeting:has(.demo-meeting-header) { padding-bottom: 4.5rem; }
+  .session-bar { padding-bottom: 5rem; }
   .meeting:has(.demo-meeting-header) .mobile-nav { position: fixed; top: auto; bottom: 0; left: 0; right: 0; padding: .4rem .6rem max(.4rem, env(safe-area-inset-bottom)); border-top: 1px solid #8fa8a4; z-index: 5; }
   .meeting:has(.demo-meeting-header) .mobile-nav button[aria-current="page"] { background: #105b51; color: #fff; }
 }
@@ -183,6 +184,24 @@ blockquote footer { color: var(--muted); font-size: .85rem; }
 .demo-progress-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
 .demo-progress-actions button { padding: .4rem .6rem; }
 @media (min-width: 900px) { .demo-progress { width: min(100% - 4rem, 82rem); } }
+
+/* Shared operation layout for the synthetic and connected meeting screens. */
+.demo-progress > summary { min-height: 44px; padding: .45rem 0; }
+.demo-meeting-header { padding: .4rem 0; }
+.demo-header-actions button, .demo-menu > summary { font-size: .88rem; padding: .4rem .5rem; }
+.demo-dashboard { margin-top: .3rem; padding: .5rem .65rem; background: #e4f1ed; border: 0; }
+.demo-dashboard-heading h2 { font-size: 1rem; }
+.dashboard-switch button { padding: .25rem .38rem; font-size: .8rem; }
+.dashboard-topic, .dashboard-summary, .dashboard-issue, .dashboard-agenda, .dashboard-progress, .dashboard-coverage { margin: .2rem 0; line-height: 1.4; }
+.dashboard-topic, .dashboard-issue { color: #192d32; }
+.dashboard-issue strong { color: #845110; }
+.dashboard-agenda, .dashboard-progress, .dashboard-coverage { font-size: .9rem; }
+.demo-timeline { margin-top: .3rem; }
+.timeline-entry { padding: .3rem 0; }
+.timeline-entry p { line-height: 1.45; }
+.timeline-entry summary { padding: .45rem 0; }
+.agenda-add { border-top: 1px solid var(--line); }
+.meeting:has(.demo-meeting-header) #agenda .row { margin-top: .1rem; padding-top: 0; }
 
 /* The toolbar is outside the camera canvas so it is not part of the source image. */
 .demo-display-toolbar { min-height: 56px; display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; padding: .35rem .6rem; background: #e8eff4; }

@@ -148,15 +148,6 @@ export function RoomControls({ room, status, summary, readOnly = false }: {
           <label>会議名<input value={title} required maxLength={170} readOnly={readOnly} onChange={event => setTitle(event.target.value)} /></label>
           <button disabled={disabled || !title.trim()}>会議名を更新</button>
         </form>
-        <div className="actions">
-          {summary.state !== 'active' && <button type="button" className="primary"
-            disabled={disabled || !summary.allConsented || !summary.explained || !status.capturerId}
-            onClick={() => void room.act('state', { action: summary.state === 'prepared' ? 'start' : 'resume' })}>
-            {summary.state === 'prepared' ? '会議を開始' : '会議を再開'}</button>}
-          {summary.state === 'active' && <button type="button" disabled={disabled}
-            onClick={() => void room.act('state', { action: 'pause' })}>一時停止</button>}
-          <button type="button" disabled={disabled} onClick={() => setConfirm('end')}>会議を終了</button>
-        </div>
       </>}
       {afterMeeting && <button type="button" disabled={disabled} onClick={() => setConfirm('delete')}>データの削除を要求</button>}
       {confirm && <Confirmation title={confirm === 'end' ? '会議を終了しますか？' : 'データの削除を要求しますか？'}
