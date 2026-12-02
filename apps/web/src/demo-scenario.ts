@@ -59,7 +59,7 @@ export function scenarioTimeline(stage: number, startedAt: number): import('./ai
   });
   return {
     current: scenario[stage]!.topic, topics: [...latest.values()],
-    decision: snapshot.decisions.join(' / '), deferred: '', issue: snapshot.issues.join(' / '), task: snapshot.todos.join(' / ')
+    decision: snapshot.decisions.join(' / '), deferred: '', issue: snapshot.issues.join('\n'), task: snapshot.todos.join(' / ')
   };
 }
 

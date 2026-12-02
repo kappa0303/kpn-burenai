@@ -13,23 +13,25 @@ PASSWORD = os.environ.get("KPN_UI_PASSWORD", "synthetic-password")
 def button(page, name):
     if name in ("会議を開始", "会議を再開", "一時停止", "終了"):
         open_menu(page)
+        open_details(page, ".meeting-operations")
     return page.get_by_role("button", name=name, exact=True)
 
 
+def open_details(page, selector):
+    details = page.locator(selector)
+    if not details.evaluate("(node) => node.open"):
+        details.locator(":scope > summary").click()
+
+
 def open_menu(page):
-    menu = page.locator(".meeting-menu")
-    if not menu.evaluate("(node) => node.open"):
-        menu.locator(":scope > summary").click()
+    open_details(page, ".meeting-menu")
 
 
 def open_controls(page):
     open_menu(page)
-    admin = page.locator(".demo-admin")
-    if not admin.evaluate("(node) => node.open"):
-        admin.locator(":scope > summary").click()
-    summary = page.locator(".controls > summary")
-    if not page.locator(".controls").evaluate("(node) => node.open"):
-        summary.click()
+    open_details(page, ".admin-settings")
+    open_details(page, ".demo-admin")
+    open_details(page, ".controls")
 
 
 def create_room(page, title):
@@ -86,6 +88,7 @@ def main():
         assert any(url.endswith("/snapshot") for url, _ in requests)
         expect(button(host, "会議を開始")).to_be_disabled()
 
+        open_controls(host)
         button(host, "担当者を指定").click()
         expect(host.get_by_text("現在の担当者　主催者本人")).to_be_visible()
         button(host, "本人として同意する").click()
@@ -112,6 +115,7 @@ def main():
         expect(guest.get_by_text("AI利用停止中。", exact=False)).to_be_visible()
         expect(button(guest, "ここまでの整理")).to_be_disabled()
         expect(button(host, "会議を再開")).to_be_disabled()
+        open_controls(host)
         host.get_by_label("字幕取得担当者として、全員に説明し同意を確認しました").check()
         button(host, "担当者の確認を登録").click()
         button(host, "会議を再開").click()
@@ -149,8 +153,9 @@ def main():
         ask_private(guest, private_text)
         guest.get_by_label("本人だけの追加質問").fill("本人限定の未送信下書き")
         open_menu(guest)
-        guest.locator(".demo-menu:not(.demo-admin) > summary").click()
-        button(guest, "共有表示").click()
+        open_details(guest, ".display-options")
+        guest.locator(".display-target > summary").filter(has_text="共有表示").click()
+        button(guest, "このタブで共有表示").click()
         expect(guest.locator(".public-board")).to_be_visible()
         expect(guest.get_by_text(private_text, exact=True)).to_have_count(0)
         expect(guest.get_by_label("本人だけの追加質問")).to_have_count(0)

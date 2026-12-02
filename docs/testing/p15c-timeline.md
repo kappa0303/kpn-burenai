@@ -44,3 +44,13 @@ Chromiumの390×844合成デモでは、準備中・進行中とも横スクロ�
 Chromiumの390×844で合成会議を開始し、シナリオを進めて[進行中の画面](screenshots/mobile-simple-active.png)を取得。横スクロールはなく、話題、残論点、直近の議論、下部ナビゲーションが収まる。実スマートフォン、実AI、実Meetでの確認ではない。合成データの別タブ同期試験と自動試験168件、ビルド、型検査、lint、差分検査は成功。
 
 接続版も合成APIで主催者・参加者の同意、開始・一時停止・再開・終了、個人と共有、5画面幅、終了後の手動議事録をChromiumで確認した。
+
+## 会議画面の視覚的な階層とメニュー
+
+R02/R04/R07/R14/R16。Mock版と接続版で共通の会議画面を使用。現在の話題、残論点、議論の流れを色・アイコン・位置で区別し、現在の要約はタイムラインで繰り返さない。メニューは会議操作、表示する画面、管理・設定、デモ操作（Mock版のみ）を個別に開く。個人と共有のフォームは同じ配置で公開範囲を明示する。
+
+Chromium 390×844で合成会議を開始して二つの話題まで進め、横方向のはみ出しと例外がないことを確認した。全画像を目視し、現在の話題の優先度、残論点の状態、タイムラインの縦線、メニューの項目、下部ナビ、チャットの公開範囲を確認した。
+
+[進行中](screenshots/mobile-hierarchy/meeting.png) / [準備中](screenshots/mobile-hierarchy/prepared.png) / [メニュー](screenshots/mobile-hierarchy/menu.png) / [表示先](screenshots/mobile-hierarchy/menu-display.png) / [支援](screenshots/mobile-hierarchy/support.png) / [個人](screenshots/mobile-hierarchy/private.png) / [共有](screenshots/mobile-hierarchy/shared.png)
+
+ビルド、型検査、lint、自動試験168件、別タブ連動のChromium試験、差分検査は成功。実スマートフォン、Meet、実AIは未検証。
