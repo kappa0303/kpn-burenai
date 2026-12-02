@@ -84,7 +84,9 @@ export function coreServer(store: Store, {
   webOrigin?: string; secureCookies?: boolean; captureExtensionId?: string; maintenanceToken?: string; realBudgetLimit?: number; realMinutesBudgetLimit?: number;
 } = {}) {
   const origin = webOrigin;
-  if (origin !== localOrigin && (!secureCookies || origin !== 'https://kpn-burenai.web.app')) {
+  const hostingOrigin = origin === 'https://kpn-burenai.web.app' ||
+    /^https:\/\/kpn-burenai--[a-z0-9-]+-[a-z0-9]+\.web\.app$/.test(origin);
+  if (origin !== localOrigin && (!secureCookies || !hostingOrigin)) {
     throw new Error('invalid-web-origin');
   }
   if (syntheticExtension && origin !== localOrigin) throw new Error('invalid-extension-configuration');

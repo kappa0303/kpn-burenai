@@ -22,6 +22,25 @@ test('Firebase origin requires secure cookies and rejects untrusted origins', as
   } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
 });
 
+test('preview is constrained to the configured project preview origin', async () => {
+  const preview = 'https://kpn-burenai--trial-123abc.web.app';
+  for (const bad of ['https://other--trial-123abc.web.app', 'https://kpn-burenai--trial-123abc.web.app.attacker.invalid',
+    'http://kpn-burenai--trial-123abc.web.app']) {
+    assert.throws(() => coreServer(memoryStore(), { webOrigin: bad, secureCookies: true }));
+  }
+  assert.throws(() => coreServer(memoryStore(), { webOrigin: preview }));
+  const server = coreServer(memoryStore(), { webOrigin: preview, secureCookies: true, account: verifySynthetic,
+    autoMaintenance: false, log: () => undefined }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/auth/login`;
+    const send = (origin: string) => fetch(url, { method: 'POST', headers: { Origin: origin,
+      'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'host@example.invalid', password: 'synthetic-password' }) });
+    assert.equal((await send('https://kpn-burenai.web.app')).status, 403);
+    assert.equal((await send(preview)).status, 200);
+  } finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+});
+
 test('cloud caption endpoint admits only the configured extension origin', async () => {
   const trusted = 'abcdefghijklmnopabcdefghijklmnop';
   assert.throws(() => coreServer(memoryStore(), { webOrigin: 'https://kpn-burenai.web.app', secureCookies: true,

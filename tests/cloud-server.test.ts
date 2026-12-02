@@ -11,6 +11,7 @@ test('cloud composition refuses invalid budgets and keeps all services unstarted
   assert.throws(() => cloudServer({ ...config, outputMicrosPerToken: 749 }));
   assert.throws(() => cloudServer({ ...config, maintenanceToken: '' }));
   assert.throws(() => cloudServer({ ...config, captureExtensionId: '' }));
+  assert.throws(() => cloudServer({ ...config, webOrigin: 'http://127.0.0.1:5173' }));
   assert.throws(() => cloudServer({ ...config, aiBudgetMicros: 200_000_001 }));
   assert.throws(() => cloudServer({ ...config, maximumMicros: 250_001 }));
   const server = cloudServer(config);

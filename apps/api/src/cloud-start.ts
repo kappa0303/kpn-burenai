@@ -40,6 +40,7 @@ async function start() {
   const server = cloudServer({ accessToken, firebaseWebKey: required('KPN_FIREBASE_WEB_KEY'),
     geminiKey: required('KPN_GEMINI_KEY'), roles: new Map([[host, 'host'], [operator, 'operator']]),
     captureExtensionId: required('KPN_CAPTURE_EXTENSION_ID'), maintenanceToken: required('KPN_MAINTENANCE_TOKEN'),
+    webOrigin: required('KPN_WEB_ORIGIN'),
     aiBudgetMicros: number('KPN_AI_BUDGET_MICROS'), maxInputTokens: number('KPN_MAX_INPUT_TOKENS'),
     maxOutputTokens: number('KPN_MAX_OUTPUT_TOKENS'), inputMicrosPerToken: number('KPN_INPUT_MICROS_PER_TOKEN'),
     outputMicrosPerToken: number('KPN_OUTPUT_MICROS_PER_TOKEN'), maximumMicros: number('KPN_MAXIMUM_MICROS') });
