@@ -158,11 +158,8 @@ function Demo({ reset }: { reset: () => void }) {
   const operation = <>
     <aside className="demo-banner" aria-label="デモの制約">
       <strong>固定合成データ · Mock AI</strong>
-      <details><summary>デモの制約と安全上の案内</summary>
-        <p>固定合成データの模擬です。同じブラウザの別タブへ公開用情報だけを送ります。認証・保存・Meet接続はありません。実際の会議情報を入力しないでください。</p>
-        <p>複数端末同期、実会議・字幕入力、認証、同意証跡、永続保存、資料アップロード、AIサービス、本番DB、実際の権限・削除保証は未対応です。</p>
-      </details>
     </aside>
+    <Meeting room={room} agendaSeed={['会場を決める', '参加費を決める']} displayName="合成話者A" createAdapter={createAdapter} demoMode elapsedSeconds={elapsed} onDemoModeChange={setMode} onPublicAgendaChange={setAgendaProjection} demoSession={session} demoControls={<>
     <details className="demo-progress" aria-label="合成デモの進行">
       <summary>デモ進行操作 · 展開 {state.stage + 1} / {scenario.length}</summary>
       <p>自動進行は12秒ごと。会議の一時停止中・終了後は進みません。</p>
@@ -173,7 +170,10 @@ function Demo({ reset }: { reset: () => void }) {
         <button type="button" onClick={() => { if (window.confirm('合成デモをリセットしますか？このタブのチャットや操作内容は消えます。')) reset(); }}>デモをリセット</button>
       </div>
     </details>
-    <Meeting room={room} agendaSeed={['会場を決める', '参加費を決める']} displayName="合成話者A" createAdapter={createAdapter} demoMode elapsedSeconds={elapsed} onDemoModeChange={setMode} onPublicAgendaChange={setAgendaProjection} demoSession={session} />
+    <details><summary>デモの制約と安全上の案内</summary>
+      <p>固定合成データの模擬です。同じブラウザの別タブへ公開用情報だけを送ります。認証・保存・Meet接続はありません。実際の会議情報を入力しないでください。</p>
+      <p>複数端末同期、実会議・字幕入力、認証、同意証跡、永続保存、資料アップロード、AIサービス、本番DB、実際の権限・削除保証は未対応です。</p>
+    </details></>} />
   </>;
   return <>
     {mode === 'operation' ? <div key="operation" ref={host => { if (host && operationNode.parentNode !== host) host.appendChild(operationNode); }} /> :

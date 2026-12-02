@@ -2,6 +2,7 @@ import { publicAgenda } from './demo-scenario';
 import { DemoDisplay } from './demo-display';
 import type { Density, PublicBoard } from './demo-display';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { agendaStates, aiLabel, explicitShare, mockAi, priority, privateDeadline, supportFeatures } from './ai';
 import type { AgendaItem, AiState, Answer, Evidence as Source, Feature, MeetingAi, Minutes, Request, SharedPost, Timeline } from './ai';
 import { aiErrorState } from './ai-error';
@@ -211,9 +212,9 @@ function MinutesView({ adapter, endedAt, canEdit, connected, cursor, readOnly = 
   </section>;
 }
 
-export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi, demoMode = false, elapsedSeconds = 0, onDemoModeChange, onPublicAgendaChange, demoSession }: {
+export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi, demoMode = false, elapsedSeconds = 0, onDemoModeChange, onPublicAgendaChange, demoSession, demoControls }: {
   room: ReturnType<typeof useRoom>; agendaSeed: string[]; displayName?: string;
-  createAdapter?: (agenda: string[]) => MeetingAi; demoMode?: boolean; elapsedSeconds?: number; onDemoModeChange?: (mode: 'shared' | 'camera') => void; onPublicAgendaChange?: (items: string[]) => void; demoSession?: string;
+  createAdapter?: (agenda: string[]) => MeetingAi; demoMode?: boolean; elapsedSeconds?: number; onDemoModeChange?: (mode: 'shared' | 'camera') => void; onPublicAgendaChange?: (items: string[]) => void; demoSession?: string; demoControls?: ReactNode;
 }) {
   const { status, projection } = room;
   const [adapter] = useState(() => createAdapter(agendaSeed));
@@ -371,6 +372,8 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
   }, [saveDeadline]);
 
   function select(next: Tab, focus = false) {
+    const menu = panels.current?.querySelector<HTMLDetailsElement>('.meeting-menu');
+    if (menu) menu.open = false;
     setTab(next);
     if (next !== '会議') setDesktopTab(next);
     setPreview(undefined);
@@ -382,6 +385,13 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
       }
     });
   }
+
+  useEffect(() => {
+    if (summary?.state === 'ended') {
+      const menu = panels.current?.querySelector<HTMLDetailsElement>('.meeting-menu');
+      if (menu) menu.open = false;
+    }
+  }, [summary?.state]);
 
   async function run<T>(scope: string, state: (state: AiState) => void,
     execute: (request: Request) => Promise<T>, commit: (result: T) => void, simulate = true, requestId: string = crypto.randomUUID()) {
@@ -469,6 +479,15 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
   const coverage = connected && !timelineError ? timeline?.coverage : undefined;
   const coverageReason = summary.state !== 'active' || !summary.allConsented || !summary.capturing ? 'stopped' : aiStopped ? 'budget' : coverage?.reason;
   const topic = timeline?.topics.find(item => item.id === timeline.current);
+  const issues = !timelineError ? (timeline?.issue ?? '').split('\n').map(value => value.trim()).filter(Boolean) : [];
+  const remaining: { text: string; label: string }[] = [];
+  const seen = new Set<string>();
+  for (const [label, values] of [['未解決候補', issues], ['未着手の議題', agenda.filter(item => item.state === '未着手').map(item => item.title)]] as const) {
+    for (const text of values) {
+      const key = text.normalize('NFKC').trim();
+      if (!seen.has(key)) { seen.add(key); remaining.push({ label, text }); }
+    }
+  }
   const liveText = room.connection === 'online' ? '接続済み' : '接続確認中・操作停止';
   const working = (state: AiState | undefined) => state === 'queued' || state === 'running';
   const features = (indices: readonly number[]) => <div className="feature-grid">{indices.map(index => {
@@ -507,6 +526,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
   return <main className="meeting" ref={panels}>
     <header className="meeting-header demo-meeting-header">
       <div className="demo-title-line"><h1>{summary.title}</h1><span>{stateLabels[summary.state]} · {demoMode ? `${Math.floor(elapsedSeconds / 60).toString().padStart(2, '0')}:${(elapsedSeconds % 60).toString().padStart(2, '0')}` : summary.startedAt ? `開始から ${Math.floor(Math.max(0, (summary.endedAt ?? now) - summary.startedAt) / 60000).toString().padStart(2, '0')}:${Math.floor(Math.max(0, (summary.endedAt ?? now) - summary.startedAt) / 1000 % 60).toString().padStart(2, '0')}` : '開始前'}</span></div>
+      <details className="meeting-menu"><summary>メニュー</summary>
       <div className="demo-header-actions">
         {status.participation === 'host' && summary.state !== 'ended' && summary.state !== 'quarantined' && <>
           {summary.state === 'active' ? <button type="button" disabled={room.busy || !connected} onClick={() => void room.act('state', { action: 'pause' })}>一時停止</button> :
@@ -528,7 +548,13 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
         <details className="demo-menu demo-admin"><summary>{status.participation === 'host' ? '管理・同意' : '同意・退出'}</summary>
           <RoomControls key={summary.consentVersion} room={room} status={status} summary={summary} readOnly={demoMode} />
         </details>
+        <label className="meeting-view-setting">表示内容 <select aria-label="表示内容" value={dashboardView} onChange={event => setDashboardView(event.target.value as typeof dashboardView)}>
+          <option value="compact">標準</option><option value="detail">詳細</option><option value="collapsed">折りたたみ</option>
+        </select></label>
+        <label className="meeting-view-setting">議論の順序 <select aria-label="タイムラインの順序" value={timelineOrder} onChange={event => setTimelineOrder(event.target.value as 'newest' | 'oldest')}><option value="newest">最新順</option><option value="oldest">時系列順</option></select></label>
+        {demoControls}
       </div>
+      </details>
       {confirmEnd && <Confirmation title="会議を終了しますか？" disabled={room.busy || !connected} cancel={() => setConfirmEnd(false)} confirm={() => { setConfirmEnd(false); void room.act('state', { action: 'end' }); }}><p>字幕取得と会議中のAI処理を停止します。</p></Confirmation>}
       {summary.state === 'paused' && <p className="demo-paused">字幕取得・会議中のAI処理は停止中。途中参加・退出、同意撤回、担当者変更時は全員の同意を取り直してください。</p>}
       {!demoMode && <div className="statuses"><span>{stateLabels[summary.state]}</span><span>{summary.capturing && connected ? '字幕取得中・同意確認済み' : summary.state === 'active' ? '取得未確認・担当端末を確認' : '字幕取得停止'}</span><span role="status">{liveText}</span></div>}
@@ -539,26 +565,24 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
     <div className="workspace">
       <div className={tab === '会議' ? 'meeting-pane mobile-active' : 'meeting-pane'} data-panel="会議">
         {endedAt != null && <MinutesView adapter={adapter} endedAt={endedAt} canEdit={!demoMode && status.participation === "host"} connected={connected} cursor={summary.cursor} readOnly={demoMode} />}
-        {endedAt == null && <section className="demo-dashboard" aria-label="ダッシュボード">
-          <div className="demo-dashboard-heading"><h2>ダッシュボード</h2><div className="dashboard-switch" role="group" aria-label="ダッシュボード表示">
-            {([['detail', '詳細'], ['compact', 'コンパクト'], ['collapsed', '折りたたみ']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={dashboardView === value} onClick={() => setDashboardView(value)}>{label}</button>)}
-          </div></div>
-          {dashboardView !== 'collapsed' && <>
-            <p className="dashboard-topic"><strong>現在の話題：</strong>{topic?.title ?? '準備中'}</p>
-            <p className="dashboard-summary">{topic?.summary ?? '話題を準備中'}</p>
-            {timeline?.issue && <p className="dashboard-issue"><strong>未解決候補：</strong>{timeline.issue}</p>}
-            {agenda.length > 0 && <p className="dashboard-agenda"><strong>議題：</strong>{agenda.map(item => `${item.title}（${item.state}）`).join(' / ')}</p>}
-            <p className="dashboard-progress">議題 {agenda.length}件 · 決定 {timeline?.decision ? timeline.decision.split('\n').filter(Boolean).length : 0}件 · 未解決 {timeline?.issue ? timeline.issue.split('\n').filter(Boolean).length : 0}件 · ToDo {timeline?.task ? timeline.task.split('\n').filter(Boolean).length : 0}件</p>
+        {endedAt == null && dashboardView !== 'collapsed' && <>
+          <section className="meeting-current" aria-label="現在の話題">
+            <h2>現在の話題</h2>
+            <h3>{!timelineError && topic && !topic.corrected ? topic.title : '確認中'}</h3>
+            <p>{!timelineError && topic && !topic.corrected ? topic.summary : '話題を確認しています。'}</p>
             {coverage && <p className="dashboard-coverage" role="status">{coverageLabel[coverageReason ?? coverage.reason]}{coverage.pending.count > 0 && ` · 未反映 ${coverage.pending.count} 件`}</p>}
-          </>}
-          {dashboardView === 'detail' && <div className="dashboard-details">
-            <p><strong>決定事項（人が確認）:</strong> {timeline?.decision || 'なし'}</p>
-            <p><strong>タスク候補:</strong> {timeline?.task || 'なし'}</p>
-            <a href="#agenda">アジェンダを操作</a>
-          </div>}
-        </section>}
+          </section>
+          <section className="meeting-remaining" aria-label="残っている論点">
+            <h2>残っている論点</h2>
+            {remaining.length ? <ul>{remaining.map(item => <li key={`${item.label}:${item.text}`}><small>{item.label}</small> {item.text}</li>)}</ul> : <p>表示できる事項を確認しています。</p>}
+            {dashboardView === 'detail' && <div className="dashboard-details">
+              {timeline?.decision && <p><strong>決定事項（人が確認）:</strong> {timeline.decision}</p>}
+              {timeline?.task && <p><strong>タスク候補:</strong> {timeline.task}</p>}
+            </div>}
+          </section>
+        </>}
         {<section className="demo-timeline" id="timeline" aria-label="タイムライン">
-          <div className="timeline-heading"><h2>タイムライン {demoMode && <small>Mock</small>}</h2><label>順序 <select aria-label="タイムラインの順序" value={timelineOrder} onChange={event => setTimelineOrder(event.target.value as 'newest' | 'oldest')}><option value="newest">最新順</option><option value="oldest">時系列順</option></select></label></div>
+          <div className="timeline-heading"><h2>議論の流れ</h2></div>
           {timelineError && <p role="status">{timelineError}</p>}
           {!timeline?.topics.length && <p>表示できる話題はありません。</p>}
           {[...(timeline?.topics ?? [])].sort((a, b) => timelineOrder === 'newest' ? b.updatedAt - a.updatedAt : a.updatedAt - b.updatedAt).map(item => <article className="timeline-entry" data-topic-id={item.id} key={item.id}>
@@ -576,7 +600,7 @@ export function Meeting({ room, agendaSeed, displayName, createAdapter = mockAi,
             <ol className="list">{[...projection.captions].sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt) || a.seq - b.seq).map(caption => <li key={caption.sessionId + ':' + caption.eventId}><small>{caption.speakerDisplayName ?? '話者不明'} · <time dateTime={caption.capturedAt}>{clock(Date.parse(caption.capturedAt))}</time> · 第{caption.revision}版 · {caption.state === 'final' ? '確定' : '暫定'}</small><p>{caption.text}</p></li>)}</ol>
           </details>
         </section>}
-        <Agenda items={agenda} update={updateAgenda} adapter={adapter} readOnly={demoMode} disabled={!connected || room.busy || endedAt != null || status.participation !== "host"} />
+        <details className="agenda-panel"><summary>議題を確認・編集</summary><Agenda items={agenda} update={updateAgenda} adapter={adapter} readOnly={demoMode} disabled={!connected || room.busy || endedAt != null || status.participation !== "host"} /></details>
         {timeline?.agendaSuggestions?.length ? <section className="section">
           <h2>AIによる議題の候補</h2>
           {timeline.agendaSuggestions.map((suggestion, index) => <div className="row" key={index}>

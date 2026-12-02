@@ -9,6 +9,7 @@ BASE = os.environ.get('KPN_DEMO_URL', 'http://127.0.0.1:4177/')
 def operator(context):
     page = context.new_page()
     page.goto(BASE)
+    page.locator('.meeting-menu > summary').click()
     page.locator('.demo-progress > summary').click()
     page.get_by_role('button', name='自動進行を停止', exact=True).click()
     page.get_by_role('button', name='会議を開始', exact=True).first.click()

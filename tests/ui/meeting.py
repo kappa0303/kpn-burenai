@@ -11,10 +11,19 @@ PASSWORD = os.environ.get("KPN_UI_PASSWORD", "synthetic-password")
 
 
 def button(page, name):
+    if name in ("会議を開始", "会議を再開", "一時停止", "終了"):
+        open_menu(page)
     return page.get_by_role("button", name=name, exact=True)
 
 
+def open_menu(page):
+    menu = page.locator(".meeting-menu")
+    if not menu.evaluate("(node) => node.open"):
+        menu.locator(":scope > summary").click()
+
+
 def open_controls(page):
+    open_menu(page)
     admin = page.locator(".demo-admin")
     if not admin.evaluate("(node) => node.open"):
         admin.locator(":scope > summary").click()
@@ -92,7 +101,7 @@ def main():
         button(host, "会議を開始").click()
         expect(guest.locator(".statuses").get_by_text("会議中")).to_be_visible()
         expect(guest.get_by_text("取得未確認・担当端末を確認")).to_be_visible()
-        expect(guest.locator(".demo-dashboard").get_by_text("AI処理停止中", exact=True)).to_be_visible()
+        expect(guest.locator(".meeting-current").get_by_text("AI処理停止中", exact=True)).to_be_visible()
         assert any("/timeline?view=compact" in url for url, _ in requests)
         assert any("/sync?after=" in url for url, _ in requests)
 
@@ -139,6 +148,7 @@ def main():
         private_text = "合成の本人限定質問"
         ask_private(guest, private_text)
         guest.get_by_label("本人だけの追加質問").fill("本人限定の未送信下書き")
+        open_menu(guest)
         guest.locator(".demo-menu:not(.demo-admin) > summary").click()
         button(guest, "共有表示").click()
         expect(guest.locator(".public-board")).to_be_visible()

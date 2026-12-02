@@ -261,6 +261,7 @@ def main():
             expect(guest.locator("#timeline article").first).to_be_visible(timeout=95_000)
             wait_for_diagnostic(ext, "rotations", 1, 45)
             report(ext, started, participants, "short-fixture", http=http_metrics(), render=render_metrics([host, *guests]))
+            guest.locator(".agenda-panel > summary").click()
             expect(guest.locator("#agenda summary").filter(has_text=re.compile(r"^会場\s*·"))).to_be_visible()
             run_support(guest, ["抜け漏れ確認", "未解決事項", "別の視点", "アイデア・提案"])
             run_support(guests[0], ["次に話すこと", "矛盾確認", "決定事項の確認", "宿題・タスクの確認", "会議終了前チェック"])
