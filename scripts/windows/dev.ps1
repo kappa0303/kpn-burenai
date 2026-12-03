@@ -75,6 +75,75 @@ function Test-JavaVersion {
     if ($versionText -notmatch 'version "21(?:[.+"]|$)') { throw 'Java 21 が必要です。' }
     Write-Info 'Java 21 を確認しました。'
 }
+# Compare the process handle's creation time to CIM's microsecond precision.
+function Test-ProcessIdentity($Process, $Info) {
+    if (-not $Info -or -not $Info.CreationDate -or $Process.HasExited) { return $false }
+    $difference = $Process.StartTime.ToUniversalTime().Ticks - $Info.CreationDate.ToUniversalTime().Ticks
+    return ($difference -ge 0 -and $difference -lt 10)
+}
+function Get-VerifiedProcess($Info) {
+    if (-not $Info) { return }
+    $candidate = $null
+    try {
+        $candidate = [Diagnostics.Process]::GetProcessById([int] $Info.ProcessId)
+        # Keep the handle open through Kill so a recycled PID cannot redirect it.
+        $null = $candidate.Handle
+        if (Test-ProcessIdentity $candidate $Info) {
+            $verified = $candidate
+            $candidate = $null
+            return $verified
+        }
+    } catch {
+        Write-Warning "PID $($Info.ProcessId) の識別に失敗しました。停止対象から除外します。"
+    } finally {
+        if ($candidate) { $candidate.Dispose() }
+    }
+}
+function Add-VerifiedDescendants($Parent, $Children, $Targets) {
+    if ($Parent.HasExited) { return }
+    foreach ($info in $Children[[int] $Parent.Id]) {
+        if (-not $info.CreationDate -or $info.CreationDate.ToUniversalTime() -lt $Parent.StartTime.ToUniversalTime()) { continue }
+        $child = Get-VerifiedProcess $info
+        if (-not $child) { continue }
+        if ($Parent.HasExited) { $child.Dispose(); return }
+        $Targets.Add($child)
+        Add-VerifiedDescendants $child $Children $Targets
+    }
+}
+function Stop-VerifiedTree($Process) {
+    $targets = [Collections.Generic.List[Diagnostics.Process]]::new()
+    try {
+        try {
+            $children = @{}
+            foreach ($info in Get-CimInstance Win32_Process) {
+                $parentId = [int] $info.ParentProcessId
+                if (-not $children.ContainsKey($parentId)) { $children[$parentId] = [Collections.Generic.List[object]]::new() }
+                $children[$parentId].Add($info)
+            }
+            Add-VerifiedDescendants $Process $children $targets
+        } catch {
+            Write-Warning '子プロセスの確認が途中で失敗しました。識別できたプロセスだけを停止します。'
+        }
+        $failed = $false
+        # Stop the root and then the descendants in traversal order.
+        foreach ($target in @($Process) + $targets.ToArray()) {
+            try {
+                if (-not $target.HasExited) {
+                    $target.Kill()
+                    if (-not $target.WaitForExit(5000)) { throw '終了待ちがタイムアウトしました。' }
+                }
+            } catch {
+                if (-not $target.HasExited) {
+                    $failed = $true
+                    Write-Warning "PID $($target.Id) を停止できませんでした。"
+                }
+            }
+        }
+        if ($failed) { throw '開発プロセスの停止が完了しませんでした。' }
+    } finally {
+        foreach ($target in $targets) { $target.Dispose() }
+    }
+}
 function Start-LocalProcess([string] $Name, [string[]] $NpmArguments) {
     Test-NodeVersion
     if (-not (Test-Path $NpmCli)) { throw '先に setup を実行してください。' }
@@ -82,21 +151,32 @@ function Start-LocalProcess([string] $Name, [string[]] $NpmArguments) {
     $statePath = Get-StatePath $Name
     if (Test-Path $statePath) {
         $oldState = Get-Content -Raw $statePath | ConvertFrom-Json
-        $old = Get-CimInstance Win32_Process -Filter "ProcessId=$($oldState.pid)" -ErrorAction SilentlyContinue
-        if ($old) { throw "$Name はすでに起動中です (PID $($oldState.pid)). stop を実行してください。" }
+        $oldId = 0
+        if (-not [int]::TryParse([string] $oldState.pid, [ref] $oldId) -or $oldId -le 0) {
+            throw "状態ファイルの PID が無効です。.kpn-dev\$Name.json を確認してください。"
+        }
+        $old = Get-CimInstance Win32_Process -Filter "ProcessId=$oldId"
+        if ($old) { throw "$Name の状態ファイルに有効な PID $oldId があります。stop を実行してください。" }
         Remove-Item $statePath -Force
     }
     $arguments = @('"' + $NpmCli + '"', '--prefix', '"' + $Root + '"') + $NpmArguments
     $outPath = Join-Path $StateDir "$Name.out.log"
     $errPath = Join-Path $StateDir "$Name.err.log"
+    $tempPath = "$statePath.$([guid]::NewGuid()).tmp"
+    $saved = $false
+    $handleAcquired = $false
     $process = Start-Process -FilePath $Node -ArgumentList $arguments -WorkingDirectory $Root -PassThru -WindowStyle Hidden -RedirectStandardOutput $outPath -RedirectStandardError $errPath
     try {
+        $null = $process.Handle
+        $handleAcquired = $true
         $processInfo = Get-CimInstance Win32_Process -Filter "ProcessId=$($process.Id)"
-        if (-not $processInfo -or -not $processInfo.CommandLine -or -not $processInfo.CreationDate) {
+        if (-not $processInfo.CommandLine -or -not (Test-ProcessIdentity $process $processInfo)) {
             throw '起動プロセスの識別情報を取得できません。'
         }
         $state = [ordered]@{ pid = $process.Id; commandLine = $processInfo.CommandLine; startedUtc = $processInfo.CreationDate.ToUniversalTime().ToString('o') }
-        $state | ConvertTo-Json | Set-Content -Encoding UTF8 $statePath
+        $state | ConvertTo-Json | Set-Content -Encoding UTF8 -LiteralPath $tempPath
+        [IO.File]::Move($tempPath, $statePath)
+        $saved = $true
         $deadline = (Get-Date).AddSeconds(60)
         do {
             $process.Refresh()
@@ -109,15 +189,28 @@ function Start-LocalProcess([string] $Name, [string[]] $NpmArguments) {
         } while ((Get-Date) -lt $deadline)
         throw "$Name readiness timed out."
     } catch {
-        if (Test-Path $statePath) { Stop-LocalProcess $Name }
+        try {
+            if (-not $handleAcquired) { throw '起動プロセスのハンドルを確認できません。' }
+            Stop-VerifiedTree $process
+            if ($saved) { Remove-Item -LiteralPath $statePath -Force }
+        } catch {
+            Write-Warning "$Name の起動失敗後の後始末が完了しませんでした。"
+        }
         throw
+    } finally {
+        Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
+        $process.Dispose()
     }
 }
 function Stop-LocalProcess([string] $Name) {
     $statePath = Get-StatePath $Name
     if (-not (Test-Path $statePath)) { Write-Info "$Name is not tracked as running."; return }
     $state = Get-Content -Raw $statePath | ConvertFrom-Json
-    $process = Get-CimInstance Win32_Process -Filter "ProcessId=$($state.pid)" -ErrorAction SilentlyContinue
+    $processId = 0
+    if (-not [int]::TryParse([string] $state.pid, [ref] $processId) -or $processId -le 0) {
+        throw "状態ファイルの PID が無効です。.kpn-dev\$Name.json を確認してください。"
+    }
+    $process = Get-CimInstance Win32_Process -Filter "ProcessId=$processId"
     if ($process) {
         $sameCommand = [string]::Equals([string] $process.CommandLine, [string] $state.commandLine, [StringComparison]::Ordinal)
         $belongsToProject = ([string] $process.CommandLine).IndexOf($Root, [StringComparison]::OrdinalIgnoreCase) -ge 0
@@ -126,13 +219,20 @@ function Stop-LocalProcess([string] $Name) {
             $sameStart = $process.CreationDate.ToUniversalTime().ToString('o') -eq $state.startedUtc
         }
         if (-not $sameCommand -or -not $belongsToProject -or -not $sameStart) { throw "PID $($state.pid) のプロセスが起動時と一致しません。誤停止を避けるため停止しません。.kpn-dev\$Name.json を確認してください。" }
-        & taskkill.exe /PID $state.pid /T /F | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "taskkill failed ($LASTEXITCODE)" }
+        $verified = Get-VerifiedProcess $process
+        if (-not $verified) { throw "PID $processId の識別を確認できません。状態ファイルを保持します。" }
+        try { Stop-VerifiedTree $verified }
+        finally { $verified.Dispose() }
     }
     Remove-Item $statePath -Force
     Write-Info "$Name stopped."
 }
+$stateLock = $null
 try {
+    if ($Action -in @('start', 'stop', 'emulators-start', 'emulators-stop')) {
+        $null = [IO.Directory]::CreateDirectory($StateDir)
+        $stateLock = [IO.File]::Open((Join-Path $StateDir 'process.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    }
     switch ($Action) {
         'check' {
             Test-NodeVersion
@@ -149,10 +249,14 @@ try {
         'setup' { Test-NodeVersion; Invoke-Npm @('ci', '--ignore-scripts'); Write-Info '依存関係をセットアップしました。' }
         'start' {
             Start-LocalProcess 'api' @('run', 'dev:api')
-            try { Start-LocalProcess 'web' @('run', 'dev:web') } catch { Stop-LocalProcess 'api'; throw }
+            try { Start-LocalProcess 'web' @('run', 'dev:web') } catch {
+                try { Stop-LocalProcess 'api' }
+                catch { Write-Warning 'web の起動失敗後に API を停止できませんでした。' }
+                throw
+            }
             Write-Info 'Web: http://127.0.0.1:5173  API: http://127.0.0.1:8787'
         }
-        'stop' { Stop-LocalProcess 'web'; Stop-LocalProcess 'api' }
+        'stop' { try { Stop-LocalProcess 'web' } finally { Stop-LocalProcess 'api' } }
         'emulators-start' {
             Test-JavaVersion
             Start-LocalProcess 'emulators' @('run', 'emulators')
@@ -184,3 +288,4 @@ try {
         }
     }
 } catch { Write-Error $_; exit 1 }
+finally { if ($stateLock) { $stateLock.Dispose() } }
